@@ -14,6 +14,8 @@ Upstream synchronized through `98c81033` (2026-11-28).
   by default, minimum word length configurable)
 - Prompt for quick unlock (Touch ID / Windows Hello) right away when the quick unlock screen of a
   database appears in the main window, once each time it appears (enabled by default)
+- Paste copied local files and clipboard images into entry attachments using the Paste button
+  or the system paste shortcut while the attachment list has focus; images are stored as PNG files
 
 ### Changes
 - Renamed to KeePassXC Rebased with its own macOS bundle identifier, launch agent and, on macOS
@@ -34,3 +36,7 @@ Upstream synchronized through `98c81033` (2026-11-28).
 - Preserve numeric comparison of `-rebasedN` releases alongside the updated upstream version checker
 - Save the trimmed password when accepting the upstream warning about leading or trailing spaces;
   keeping the spaces leaves the password unchanged
+- Keep external attachment editing sessions active across Apply and reopening the entry, and
+  preserve accepted external edits without applying stale changes to removed or replaced attachments
+- Recognize local clipboard file URLs with a `localhost` host; ignore remote file URLs
+- macOS: bundle the Qt SVG icon engine so entry editor and other application icons render correctly

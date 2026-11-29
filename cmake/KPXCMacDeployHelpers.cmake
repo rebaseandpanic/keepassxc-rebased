@@ -51,6 +51,7 @@ function(kpxc_run_macdeployqt_at_install_time)
     set(MACOS_QT_PLUGINS
         platforms/libqcocoa.dylib
         styles/libqmacstyle.dylib
+        iconengines/libqsvgicon.dylib
         imageformats/libqgif.dylib
         imageformats/libqico.dylib
         imageformats/libqjpeg.dylib
@@ -85,6 +86,8 @@ function(kpxc_run_macdeployqt_at_install_time)
             list(APPEND EXTRA_BINARIES "-executable=${ESCAPED_PREFIX}/${PLUGIN_INSTALL_DIR}/${PLUGIN}")
         elseif(PLUGIN STREQUAL "platforms/libqcocoa.dylib")
             message(FATAL_ERROR "Qt Cocoa platform plugin is required")
+        elseif(PLUGIN STREQUAL "iconengines/libqsvgicon.dylib")
+            message(FATAL_ERROR "Qt SVG icon engine plugin is required")
         endif()
     endforeach()
 
