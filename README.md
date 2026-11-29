@@ -1,24 +1,12 @@
 # KeePassXC Rebased
 
-**KeePassXC Rebased is an unofficial fork of [KeePassXC](https://github.com/keepassxreboot/keepassxc).
-It is not affiliated with or supported by the KeePassXC Team.** Please report issues with this
-fork [here](https://github.com/rebaseandpanic/keepassxc-rebased/issues), not to the KeePassXC project.
+**Added features and all changes made in this fork: [CHANGELOG-REBASED.md](CHANGELOG-REBASED.md).**
 
-The fork tracks upstream KeePassXC and adds features that are not part of it. Its primary target
-is macOS. Releases are versioned `X.Y.Z-rebasedN`, where `X.Y.Z` is the upstream base version, and
-are published on the [releases page](https://github.com/rebaseandpanic/keepassxc-rebased/releases).
+Unofficial fork of [KeePassXC](https://github.com/keepassxreboot/keepassxc), primarily for macOS.
+Not affiliated with or supported by the KeePassXC Team.
 
-Differences from KeePassXC:
-
-* Application name, macOS bundle identifier (`io.github.rebaseandpanic.keepassxc-rebased`) and,
-  on macOS and Windows, settings location are separate, so the fork does not touch the settings of
-  an official installation there. On Linux both share `~/.config/keepassxc`.
-* Update checks look for releases of this fork.
-* The fork and the official KeePassXC never run at the same time: the fork refuses to start while
-  the official one is running, and an official KeePassXC started later hands over to the running fork.
-* The KeePassXC-Browser extension works unchanged (same native messaging host name).
-
-All changes of the fork are listed in [CHANGELOG-REBASED.md](CHANGELOG-REBASED.md).
+[Releases](https://github.com/rebaseandpanic/keepassxc-rebased/releases) ·
+[Report an issue with this fork](https://github.com/rebaseandpanic/keepassxc-rebased/issues)
 
 Licensed under the GNU General Public License version 2 or (at your option) version 3, like
 KeePassXC. The original README of KeePassXC follows.
