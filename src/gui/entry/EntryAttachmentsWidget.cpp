@@ -69,10 +69,17 @@ namespace
     QStringList localClipboardFiles(const QList<QUrl>& urls)
     {
         QStringList paths;
-        for (const auto& url : urls) {
+        for (auto url : urls) {
+            const auto host = url.host();
+            if (!url.isLocalFile()
+                || (!host.isEmpty() && host.compare(QLatin1String("localhost"), Qt::CaseInsensitive) != 0)) {
+                continue;
+            }
+            if (!host.isEmpty()) {
+                url.setHost(QString());
+            }
             const auto path = url.toLocalFile();
-            if (url.isLocalFile() && url.host().isEmpty() && QDir::isAbsolutePath(path)
-                && !QDir::fromNativeSeparators(path).startsWith(QLatin1String("//"))) {
+            if (QDir::isAbsolutePath(path) && !QDir::fromNativeSeparators(path).startsWith(QLatin1String("//"))) {
                 paths.append(path);
             }
         }

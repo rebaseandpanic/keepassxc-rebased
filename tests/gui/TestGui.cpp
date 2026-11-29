@@ -858,10 +858,14 @@ void TestGui::testPasteAttachmentFiles()
         clipboard->clear();
         MessageBox::setNextAnswer(MessageBox::NoButton);
     });
+    auto localhostFile = QUrl::fromLocalFile(empty.fileName());
+    localhostFile.setHost(QStringLiteral("LOCALHOST"));
     const QList<QUrl> urls{QUrl::fromLocalFile(original.fileName()),
                            QUrl::fromLocalFile(sameName.fileName()),
-                           QUrl::fromLocalFile(empty.fileName()),
+                           localhostFile,
                            QUrl::fromLocalFile(files.filePath("missing")),
+                           QUrl("file://example.invalid/share/remote.bin"),
+                           QUrl("file:////example.invalid/share/unc.bin"),
                            QUrl("https://example.invalid/remote.bin")};
     auto* mime = new QMimeData;
     mime->setUrls(urls);
