@@ -590,7 +590,7 @@ void EntryAttachmentsWidget::saveSelectedAttachments()
 
 bool EntryAttachmentsWidget::openAttachment(const QString& key, QString& errorMessage)
 {
-    if (m_savedAttachments && m_savedAttachments->hasKey(key) && m_savedAttachments->value(key) == m_entryAttachments->value(key)) {
+    if (m_savedAttachments && m_savedAttachments->canOpenSavedAttachment(m_entryAttachments, key)) {
         return m_savedAttachments->openAttachment(key, &errorMessage);
     }
     return m_entryAttachments->openAttachment(key, &errorMessage);
@@ -684,7 +684,18 @@ bool EntryAttachmentsWidget::insertAttachmentFiles(const QStringList& filenames,
             return imported;
         }
 
-        const auto name = QFileInfo(path).fileName();
+        const QFileInfo fileInfo(path);
+        const auto name = fileInfo.fileName();
+        QFile file(path);
+        if (!fileInfo.isFile()) {
+            errors.append(tr("%1 - Not an available file.").arg(name.toHtmlEscaped()));
+            continue;
+        }
+        if (!file.open(QIODevice::ReadOnly)) {
+            errors.append(QStringLiteral("%1 - %2").arg(name.toHtmlEscaped(), file.errorString().toHtmlEscaped()));
+            continue;
+        }
+
         const auto currentValue = [this, &name]() -> std::optional<QByteArray> {
             if (m_entryAttachments->hasKey(name)) {
                 return m_entryAttachments->value(name);
@@ -712,52 +723,45 @@ bool EntryAttachmentsWidget::insertAttachmentFiles(const QStringList& filenames,
             continue;
         }
 
-        QFile file(path);
         QByteArray data;
         QString error;
         bool declined = false;
-        if (!QFileInfo(path).isFile()) {
-            error = tr("Not an available file.");
-        } else if (!file.open(QIODevice::ReadOnly)) {
-            error = file.errorString();
-        } else {
-            qint64 approvedSize = confirm ? LargeAttachmentSize : MaximumAttachmentSize;
-            qint64 minimumSize = 0;
-            while (true) {
-                const auto size = qMax(file.size(), minimumSize);
-                if (size > MaximumAttachmentSize) {
-                    error = tr("The file is too large to attach.");
+        qint64 approvedSize = confirm ? LargeAttachmentSize : MaximumAttachmentSize;
+        qint64 minimumSize = 0;
+        while (true) {
+            const auto size = qMax(file.size(), minimumSize);
+            if (size > MaximumAttachmentSize) {
+                error = tr("The file is too large to attach.");
+                break;
+            }
+            if (size > approvedSize) {
+                declined = !confirmLargeAttachment(name, size);
+                if (!widget || !canEditAttachments(context)) {
+                    return imported;
+                }
+                if (declined) {
                     break;
                 }
-                if (size > approvedSize) {
-                    declined = !confirmLargeAttachment(name, size);
-                    if (!widget || !canEditAttachments(context)) {
-                        return imported;
-                    }
-                    if (declined) {
-                        break;
-                    }
-                    if (currentValue() != originalValue) {
-                        error = tr("The existing attachment changed during import.");
-                        break;
-                    }
-                    approvedSize = size;
-                    // The file can grow while the confirmation dialog is open.
-                    continue;
-                }
-                const auto readResult = readAttachment(file, data, approvedSize);
-                if (readResult == AttachmentReadResult::Complete) {
+                if (currentValue() != originalValue) {
+                    error = tr("The existing attachment changed during import.");
                     break;
                 }
-                if (readResult == AttachmentReadResult::Failed) {
-                    error = file.errorString();
-                    break;
-                }
-                minimumSize = file.pos();
-                if (!file.seek(data.size())) {
-                    error = file.errorString();
-                    break;
-                }
+                approvedSize = size;
+                // The file can grow while the confirmation dialog is open.
+                continue;
+            }
+            const auto readResult = readAttachment(file, data, approvedSize);
+            if (readResult == AttachmentReadResult::Complete) {
+                break;
+            }
+            if (readResult == AttachmentReadResult::Failed) {
+                error = file.errorString();
+                break;
+            }
+            minimumSize = file.pos();
+            if (!file.seek(data.size())) {
+                error = file.errorString();
+                break;
             }
         }
         if (declined) {

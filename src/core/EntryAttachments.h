@@ -25,6 +25,7 @@
 #include <QMap>
 #include <QObject>
 #include <QPointer>
+#include <QSet>
 #include <QSharedPointer>
 #include <QStringList>
 
@@ -46,12 +47,14 @@ public:
     bool isEmpty() const;
     void clear();
     void copyDataFrom(const EntryAttachments* other);
+    void commitEditorData(EntryAttachments* editor);
     bool operator==(const EntryAttachments& other) const;
     bool operator!=(const EntryAttachments& other) const;
     int attachmentsSize() const;
     bool openAttachment(const QString& key, QString* errorMessage = nullptr);
     void setExternalEditTarget(EntryAttachments* target);
     void clearExternalEditTarget(const EntryAttachments* target);
+    bool canOpenSavedAttachment(const EntryAttachments* editor, const QString& key) const;
     bool canApplyExternalChange(const EntryAttachments* target, const QString& key, const QString& path) const;
     void applyExternalChange(EntryAttachments* target, const QString& key, const QString& path, const QByteArray& data);
 
@@ -70,6 +73,9 @@ private slots:
 
 private:
     void disconnectAndEraseExternalFile(const QString& path);
+    void replaceAttachmentData(const EntryAttachments* other);
+    bool hasCurrentOpenAttachment(const QString& key) const;
+    void takeOpenAttachment(EntryAttachments* source, const QString& key);
 
     QMap<QString, QByteArray> m_attachments;
     QHash<QString, QString> m_openedAttachments;
@@ -77,6 +83,8 @@ private:
     QHash<QString, QSharedPointer<FileWatcher>> m_attachmentFileWatchers;
     QHash<QString, QByteArray> m_openedAttachmentVersions;
     QPointer<EntryAttachments> m_externalEditTarget;
+    QMetaObject::Connection m_externalEditRemoval;
+    QSet<QString> m_externalEditRemoved;
     QHash<QString, QByteArray> m_externalEditVersions;
 };
 

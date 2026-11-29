@@ -53,7 +53,10 @@ private slots:
     void testPasteAttachmentImages();
     void testPasteAttachmentAfterApply_data();
     void testPasteAttachmentAfterApply();
-    void testOpenSavedAttachmentSurvivesEntryEdit();
+    void testOpenAttachmentSurvivesEntryEdit_data();
+    void testOpenAttachmentSurvivesEntryEdit();
+    void testExternalWatcherDoesNotFollowRecreatedAttachment_data();
+    void testExternalWatcherDoesNotFollowRecreatedAttachment();
     void testPasteOverwritesAfterNestedDialog();
     void testPasteConfirmsIncreasedFileSize();
     void testPasswordWhitespace_data();

@@ -184,27 +184,75 @@ void EntryAttachments::disconnectAndEraseExternalFile(const QString& path)
 void EntryAttachments::copyDataFrom(const EntryAttachments* other)
 {
     if (*this != *other) {
-        emit aboutToBeReset();
-
-        const bool fromEditor = other == m_externalEditTarget.data();
-        const auto openKeys = m_openedAttachments.keys();
-        for (const auto& key : openKeys) {
-            if (fromEditor && other->hasKey(key)) {
-                const auto data = other->value(key);
-                if (data == m_openedAttachmentVersions.value(key)
-                    || (m_externalEditVersions.contains(key) && data == m_externalEditVersions.value(key))) {
-                    m_openedAttachmentVersions.insert(key, data);
-                    continue;
-                }
-            }
-            disconnectAndEraseExternalFile(m_openedAttachments.value(key));
+        const auto openPaths = m_openedAttachments.values();
+        for (const auto& path : openPaths) {
+            disconnectAndEraseExternalFile(path);
         }
-
-        m_attachments = other->m_attachments;
-
-        emit reset();
-        emitModified();
+        replaceAttachmentData(other);
     }
+}
+
+void EntryAttachments::commitEditorData(EntryAttachments* editor)
+{
+    if (editor != m_externalEditTarget.data()) {
+        copyDataFrom(editor);
+        return;
+    }
+
+    const auto openKeys = m_openedAttachments.keys();
+    for (const auto& key : openKeys) {
+        if (!m_externalEditRemoved.contains(key) && !editor->hasCurrentOpenAttachment(key) && editor->hasKey(key)) {
+            const auto data = editor->value(key);
+            if (data == m_openedAttachmentVersions.value(key)
+                || (m_externalEditVersions.contains(key) && data == m_externalEditVersions.value(key))) {
+                m_openedAttachmentVersions.insert(key, data);
+                continue;
+            }
+        }
+        disconnectAndEraseExternalFile(m_openedAttachments.value(key));
+    }
+
+    const auto editorOpenKeys = editor->m_openedAttachments.keys();
+    for (const auto& key : editorOpenKeys) {
+        if (editor->hasCurrentOpenAttachment(key)) {
+            takeOpenAttachment(editor, key);
+        } else {
+            editor->disconnectAndEraseExternalFile(editor->m_openedAttachments.value(key));
+        }
+    }
+
+    m_externalEditRemoved.clear();
+    m_externalEditVersions.clear();
+    if (*this != *editor) {
+        replaceAttachmentData(editor);
+    }
+}
+
+void EntryAttachments::replaceAttachmentData(const EntryAttachments* other)
+{
+    emit aboutToBeReset();
+    m_attachments = other->m_attachments;
+    emit reset();
+    emitModified();
+}
+
+bool EntryAttachments::hasCurrentOpenAttachment(const QString& key) const
+{
+    return hasKey(key) && m_openedAttachments.contains(key) && value(key) == m_openedAttachmentVersions.value(key);
+}
+
+void EntryAttachments::takeOpenAttachment(EntryAttachments* source, const QString& key)
+{
+    const auto path = source->m_openedAttachments.take(key);
+    const auto watcher = source->m_attachmentFileWatchers.take(path);
+    source->m_openedAttachmentsInverse.remove(path);
+    m_openedAttachmentVersions.insert(key, source->m_openedAttachmentVersions.take(key));
+    m_openedAttachments.insert(key, path);
+    m_openedAttachmentsInverse.insert(path, key);
+    m_attachmentFileWatchers.insert(path, watcher);
+    // Transfer the active watcher without reopening or erasing the external file.
+    disconnect(watcher.data(), &FileWatcher::fileChanged, source, &EntryAttachments::attachmentFileModified);
+    connect(watcher.data(), &FileWatcher::fileChanged, this, &EntryAttachments::attachmentFileModified);
 }
 
 bool EntryAttachments::operator==(const EntryAttachments& other) const
@@ -309,18 +357,34 @@ void EntryAttachments::attachmentFileModified(const QString& path)
 
 void EntryAttachments::setExternalEditTarget(EntryAttachments* target)
 {
-    if (m_externalEditTarget != target) {
-        m_externalEditTarget = target;
-        m_externalEditVersions.clear();
+    if (m_externalEditTarget.data() == target) {
+        return;
+    }
+    clearExternalEditTarget(m_externalEditTarget.data());
+    m_externalEditTarget = target;
+    if (target) {
+        m_externalEditRemoval = connect(target, &EntryAttachments::aboutToBeRemoved, this, [this](const QString& key) {
+            m_externalEditRemoved.insert(key);
+            m_externalEditVersions.remove(key);
+        });
     }
 }
 
 void EntryAttachments::clearExternalEditTarget(const EntryAttachments* target)
 {
     if (m_externalEditTarget.data() == target) {
+        disconnect(m_externalEditRemoval);
         m_externalEditTarget = nullptr;
+        m_externalEditRemoved.clear();
         m_externalEditVersions.clear();
     }
+}
+
+bool EntryAttachments::canOpenSavedAttachment(const EntryAttachments* editor, const QString& key) const
+{
+    return editor && editor == m_externalEditTarget.data() && !m_externalEditRemoved.contains(key)
+           && !editor->m_openedAttachments.contains(key) && hasKey(key) && editor->hasKey(key)
+           && value(key) == editor->value(key);
 }
 
 bool EntryAttachments::canApplyExternalChange(const EntryAttachments* target,
@@ -328,12 +392,12 @@ bool EntryAttachments::canApplyExternalChange(const EntryAttachments* target,
                                                const QString& path) const
 {
     const auto* editTarget = m_externalEditTarget ? m_externalEditTarget.data() : this;
-    if (!target || editTarget != target || path.isEmpty() || m_openedAttachments.value(key) != path || !hasKey(key)
-        || !target->hasKey(key) || value(key) != m_openedAttachmentVersions.value(key)) {
+    if (!target || editTarget != target || path.isEmpty() || m_openedAttachments.value(key) != path
+        || !hasCurrentOpenAttachment(key) || !target->hasKey(key)) {
         return false;
     }
     return target == this
-           || (!target->m_openedAttachments.contains(key)
+           || (!m_externalEditRemoved.contains(key) && !target->hasCurrentOpenAttachment(key)
                && target->value(key) == m_externalEditVersions.value(key, value(key)));
 }
 

@@ -1021,8 +1021,16 @@ void TestGui::testPasteAttachmentAfterApply()
     QCOMPARE(first.pixelColor(0, 0), QColor(Qt::red));
 }
 
-void TestGui::testOpenSavedAttachmentSurvivesEntryEdit()
+void TestGui::testOpenAttachmentSurvivesEntryEdit_data()
 {
+    QTest::addColumn<bool>("replace");
+    QTest::newRow("saved") << false;
+    QTest::newRow("working-version") << true;
+}
+
+void TestGui::testOpenAttachmentSurvivesEntryEdit()
+{
+    QFETCH(bool, replace);
     auto* entryView = m_dbWidget->findChild<EntryView*>("entryView");
     QVERIFY(entryView);
     auto* entry = entryView->entryFromIndex(entryView->model()->index(0, 0));
@@ -1045,36 +1053,65 @@ void TestGui::testOpenSavedAttachmentSurvivesEntryEdit()
     editor->switchToPage(EditEntryWidget::Page::Advanced);
     auto* view = editor->findChild<QTableView*>("attachmentsView");
     auto* open = editor->findChild<QPushButton*>("openAttachmentButton");
+    auto* paste = editor->findChild<QPushButton*>("pasteAttachmentButton");
     QVERIFY(view);
     QVERIFY(open);
+    QVERIFY(paste);
     QCOMPARE(view->model()->rowCount(), 1);
-    view->selectRow(0);
 
+    auto* clipboard = QApplication::clipboard();
     QDesktopServices::setUrlHandler("file", this, "recordOpenedAttachment");
     m_openedAttachmentPath.clear();
-    const auto cleanup = qScopeGuard([this] {
+    const auto cleanup = qScopeGuard([this, clipboard] {
+        clipboard->clear();
         QDesktopServices::unsetUrlHandler("file");
         m_openedAttachmentPath.clear();
         MessageBox::setNextAnswer(MessageBox::NoButton);
     });
+    const QByteArray expected = replace ? QByteArray("replacement before Apply") : QByteArray("saved data");
+    if (replace) {
+        QTemporaryDir files;
+        QVERIFY(files.isValid());
+        QFile source(files.filePath(filename));
+        QVERIFY(source.open(QIODevice::WriteOnly));
+        QCOMPARE(source.write(expected), expected.size());
+        source.close();
+        auto* data = new QMimeData;
+        data->setUrls({QUrl::fromLocalFile(source.fileName())});
+        clipboard->setMimeData(data);
+        MessageBox::setNextAnswer(MessageBox::Overwrite);
+        QTest::mouseClick(paste, Qt::LeftButton);
+        QCOMPARE(entry->attachments()->value(filename), QByteArray("saved data"));
+    }
+
+    view->selectRow(0);
     QTest::mouseClick(open, Qt::LeftButton);
     QVERIFY(!m_openedAttachmentPath.isEmpty());
     QFile external(m_openedAttachmentPath);
     QVERIFY(external.open(QIODevice::ReadOnly));
-    QCOMPARE(external.readAll(), QByteArray("saved data"));
+    QCOMPARE(external.readAll(), expected);
     external.close();
+    if (replace) {
+        QTest::mouseClick(buttons->button(QDialogButtonBox::Apply), Qt::LeftButton);
+        QCOMPARE(entry->attachments()->value(filename), expected);
+        QVERIFY(external.exists());
+        m_openedAttachmentPath.clear();
+        view->selectRow(0);
+        QTest::mouseClick(open, Qt::LeftButton);
+        QCOMPARE(m_openedAttachmentPath, external.fileName());
+    }
 
     MessageBox::setNextAnswer(MessageBox::Save);
     QVERIFY(external.open(QIODevice::WriteOnly | QIODevice::Truncate));
     QCOMPARE(external.write("working data"), 12);
     external.close();
     QTRY_VERIFY_WITH_TIMEOUT(editor->isModified(), 10000);
-    QCOMPARE(entry->attachments()->value(filename), QByteArray("saved data"));
+    QCOMPARE(entry->attachments()->value(filename), expected);
 
     MessageBox::setNextAnswer(MessageBox::Discard);
     QTest::mouseClick(buttons->button(QDialogButtonBox::Cancel), Qt::LeftButton);
     QCOMPARE(m_dbWidget->currentMode(), DatabaseWidget::Mode::ViewMode);
-    QCOMPARE(entry->attachments()->value(filename), QByteArray("saved data"));
+    QCOMPARE(entry->attachments()->value(filename), expected);
     QVERIFY(external.exists());
 
     MessageBox::setNextAnswer(MessageBox::Save);
@@ -1082,6 +1119,112 @@ void TestGui::testOpenSavedAttachmentSurvivesEntryEdit()
     QCOMPARE(external.write("saved after closing the editor"), 30);
     external.close();
     QTRY_COMPARE_WITH_TIMEOUT(entry->attachments()->value(filename), QByteArray("saved after closing the editor"), 10000);
+}
+
+void TestGui::testExternalWatcherDoesNotFollowRecreatedAttachment_data()
+{
+    QTest::addColumn<bool>("reopen");
+    QTest::addColumn<bool>("discard");
+    QTest::newRow("apply") << false << false;
+    QTest::newRow("open-recreated-and-apply") << true << false;
+    QTest::newRow("open-recreated-and-discard") << true << true;
+}
+
+void TestGui::testExternalWatcherDoesNotFollowRecreatedAttachment()
+{
+    QFETCH(bool, reopen);
+    QFETCH(bool, discard);
+    auto* entryView = m_dbWidget->findChild<EntryView*>("entryView");
+    QVERIFY(entryView);
+    auto* entry = entryView->entryFromIndex(entryView->model()->index(0, 0));
+    QVERIFY(entry);
+    const QString filename = QStringLiteral("watched.txt");
+    const QByteArray originalData("same attachment bytes");
+    entry->attachments()->set(filename, originalData);
+    entryView->setCurrentEntry(entry);
+    triggerAction("actionEntryEdit");
+    auto* editor = m_dbWidget->findChild<EditEntryWidget*>("editEntryWidget");
+    QVERIFY(editor);
+    editor->switchToPage(EditEntryWidget::Page::Advanced);
+    auto* view = editor->findChild<QTableView*>("attachmentsView");
+    auto* open = editor->findChild<QPushButton*>("openAttachmentButton");
+    auto* remove = editor->findChild<QPushButton*>("removeAttachmentButton");
+    auto* paste = editor->findChild<QPushButton*>("pasteAttachmentButton");
+    auto* buttons = editor->findChild<QDialogButtonBox*>("buttonBox");
+    QVERIFY(view);
+    QVERIFY(open);
+    QVERIFY(remove);
+    QVERIFY(paste);
+    QVERIFY(buttons);
+
+    auto* clipboard = QApplication::clipboard();
+    QDesktopServices::setUrlHandler("file", this, "recordOpenedAttachment");
+    m_openedAttachmentPath.clear();
+    const auto cleanup = qScopeGuard([this, clipboard] {
+        clipboard->clear();
+        QDesktopServices::unsetUrlHandler("file");
+        m_openedAttachmentPath.clear();
+        MessageBox::setNextAnswer(MessageBox::NoButton);
+    });
+    view->selectRow(0);
+    QTest::mouseClick(open, Qt::LeftButton);
+    const auto originalPath = m_openedAttachmentPath;
+    QVERIFY(QFile::exists(originalPath));
+
+    MessageBox::setNextAnswer(MessageBox::Remove);
+    QTest::mouseClick(remove, Qt::LeftButton);
+    QCOMPARE(view->model()->rowCount(), 0);
+    QTemporaryDir files;
+    QVERIFY(files.isValid());
+    QFile source(files.filePath(filename));
+    QVERIFY(source.open(QIODevice::WriteOnly));
+    QCOMPARE(source.write(originalData), originalData.size());
+    source.close();
+    auto* data = new QMimeData;
+    data->setUrls({QUrl::fromLocalFile(source.fileName())});
+    clipboard->setMimeData(data);
+    QTest::mouseClick(paste, Qt::LeftButton);
+    QCOMPARE(view->model()->rowCount(), 1);
+    QCOMPARE(entry->attachments()->value(filename), originalData);
+    QVERIFY(editor->isModified());
+    QVERIFY(QFile::exists(originalPath));
+
+    QString recreatedPath;
+    if (reopen) {
+        m_openedAttachmentPath.clear();
+        view->selectRow(0);
+        QTest::mouseClick(open, Qt::LeftButton);
+        recreatedPath = m_openedAttachmentPath;
+        QVERIFY(QFile::exists(recreatedPath));
+        QVERIFY(recreatedPath != originalPath);
+    }
+
+    QString survivingPath;
+    if (discard) {
+        MessageBox::setNextAnswer(MessageBox::Discard);
+        QTest::mouseClick(buttons->button(QDialogButtonBox::Cancel), Qt::LeftButton);
+        QCOMPARE(m_dbWidget->currentMode(), DatabaseWidget::Mode::ViewMode);
+        QVERIFY(!QFile::exists(recreatedPath));
+        survivingPath = originalPath;
+    } else {
+        QTest::mouseClick(buttons->button(QDialogButtonBox::Apply), Qt::LeftButton);
+        QVERIFY(!editor->isModified());
+        QVERIFY(!QFile::exists(originalPath));
+        QTest::mouseClick(buttons->button(QDialogButtonBox::Cancel), Qt::LeftButton);
+        QCOMPARE(m_dbWidget->currentMode(), DatabaseWidget::Mode::ViewMode);
+        survivingPath = recreatedPath;
+    }
+    QCOMPARE(entry->attachments()->value(filename), originalData);
+    if (reopen) {
+        QFile external(survivingPath);
+        QVERIFY(external.exists());
+        MessageBox::setNextAnswer(MessageBox::Save);
+        const QByteArray externalData("edited in the surviving open file");
+        QVERIFY(external.open(QIODevice::WriteOnly | QIODevice::Truncate));
+        QCOMPARE(external.write(externalData), externalData.size());
+        external.close();
+        QTRY_COMPARE_WITH_TIMEOUT(entry->attachments()->value(filename), externalData, 10000);
+    }
 }
 
 void TestGui::recordOpenedAttachment(const QUrl& url)
