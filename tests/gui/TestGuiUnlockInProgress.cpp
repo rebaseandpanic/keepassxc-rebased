@@ -60,7 +60,8 @@ namespace
 void TestGuiUnlockInProgress::initTestCase()
 {
     QVERIFY(Crypto::init());
-    Config::createConfigFromFile(TemporaryFile::createTempConfigFile(), {});
+    const auto configFile = TemporaryFile::createTempConfigFile();
+    Config::createConfigFromFile(configFile, configFile);
     config()->set(Config::AutoSaveAfterEveryChange, false);
     config()->set(Config::AutoSaveOnExit, false);
     config()->set(Config::UpdateCheckMessageShown, true);

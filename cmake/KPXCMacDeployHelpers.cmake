@@ -11,6 +11,7 @@ function(kpxc_run_macdeployqt_at_install_time)
     set(NO_VALUE_OPTIONS)
     set(SINGLE_VALUE_OPTIONS
         APP_NAME
+        TLS_PLUGIN_DIR
     )
     set(MULTI_VALUE_OPTIONS
         EXTRA_BINARIES
@@ -31,15 +32,21 @@ function(kpxc_run_macdeployqt_at_install_time)
     endforeach()
 
     # A system Qt may contain PDF and virtual keyboard plugins unrelated to this app.
-    find_program(QTPATHS_EXE qtpaths HINTS "${Qt6_TOOLS_PREFIX}/bin")
-    if(NOT QTPATHS_EXE)
-        message(FATAL_ERROR "qtpaths is required to locate macOS deployment plugins")
-    endif()
-    execute_process(COMMAND "${QTPATHS_EXE}" --query QT_INSTALL_PLUGINS
-                    OUTPUT_VARIABLE QT_PLUGIN_ROOT OUTPUT_STRIP_TRAILING_WHITESPACE
-                    RESULT_VARIABLE QTPATHS_RESULT)
-    if(NOT QTPATHS_RESULT EQUAL 0)
-        message(FATAL_ERROR "Cannot locate Qt plugins")
+    # Prefer target plugins when cross compiling; host qtpaths describes the host Qt.
+    find_path(QT_PLUGIN_ROOT platforms/libqcocoa.dylib
+        HINTS "${Qt6_PREFIX}" "${Qt6_PREFIX}/Qt6"
+        PATH_SUFFIXES plugins share/qt/plugins)
+    if(NOT QT_PLUGIN_ROOT)
+        find_program(QTPATHS_EXE qtpaths HINTS "${Qt6_TOOLS_PREFIX}/bin")
+        if(NOT QTPATHS_EXE)
+            message(FATAL_ERROR "qtpaths is required to locate macOS deployment plugins")
+        endif()
+        execute_process(COMMAND "${QTPATHS_EXE}" --query QT_INSTALL_PLUGINS
+                        OUTPUT_VARIABLE QT_PLUGIN_ROOT OUTPUT_STRIP_TRAILING_WHITESPACE
+                        RESULT_VARIABLE QTPATHS_RESULT)
+        if(NOT QTPATHS_RESULT EQUAL 0)
+            message(FATAL_ERROR "Cannot locate Qt plugins")
+        endif()
     endif()
     set(MACOS_QT_PLUGINS
         platforms/libqcocoa.dylib
@@ -48,14 +55,31 @@ function(kpxc_run_macdeployqt_at_install_time)
         imageformats/libqico.dylib
         imageformats/libqjpeg.dylib
         imageformats/libqsvg.dylib
-        tls/libqsecuretransportbackend.dylib
-        tls/libqcertonlybackend.dylib
+        networkinformation/libqapplenetworkinformation.dylib
         networkinformation/libqscnetworkreachability.dylib)
+    # Preserve upstream's TLS deployment fix, and pass every backend through
+    # macdeployqt so that its dependencies and rpaths are also deployed.
+    if(IS_DIRECTORY "${ARG_TLS_PLUGIN_DIR}")
+        set(TLS_PLUGIN_ROOT "${ARG_TLS_PLUGIN_DIR}")
+    else()
+        set(TLS_PLUGIN_ROOT "${QT_PLUGIN_ROOT}/tls")
+    endif()
+    file(GLOB TLS_PLUGINS "${TLS_PLUGIN_ROOT}/*.dylib")
+    foreach(TLS_PLUGIN ${TLS_PLUGINS})
+        get_filename_component(TLS_PLUGIN_NAME "${TLS_PLUGIN}" NAME)
+        list(APPEND MACOS_QT_PLUGINS "tls/${TLS_PLUGIN_NAME}")
+    endforeach()
     set(PLUGIN_COPY_CODE "")
     foreach(PLUGIN ${MACOS_QT_PLUGINS})
-        if(EXISTS "${QT_PLUGIN_ROOT}/${PLUGIN}")
+        if(PLUGIN MATCHES "^tls/")
+            get_filename_component(PLUGIN_NAME "${PLUGIN}" NAME)
+            set(PLUGIN_PATH "${TLS_PLUGIN_ROOT}/${PLUGIN_NAME}")
+        else()
+            set(PLUGIN_PATH "${QT_PLUGIN_ROOT}/${PLUGIN}")
+        endif()
+        if(EXISTS "${PLUGIN_PATH}")
             get_filename_component(PLUGIN_TYPE "${PLUGIN}" DIRECTORY)
-            get_filename_component(PLUGIN_SOURCE "${QT_PLUGIN_ROOT}/${PLUGIN}" REALPATH)
+            get_filename_component(PLUGIN_SOURCE "${PLUGIN_PATH}" REALPATH)
             string(APPEND PLUGIN_COPY_CODE
                 "file(INSTALL DESTINATION \"${ESCAPED_PREFIX}/${PLUGIN_INSTALL_DIR}/${PLUGIN_TYPE}\" TYPE FILE FILES \"${PLUGIN_SOURCE}\")\n")
             list(APPEND EXTRA_BINARIES "-executable=${ESCAPED_PREFIX}/${PLUGIN_INSTALL_DIR}/${PLUGIN}")

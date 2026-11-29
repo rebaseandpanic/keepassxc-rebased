@@ -80,7 +80,9 @@ public:
 
     QJsonObject getDatabaseGroups();
     QJsonArray getDatabaseEntries();
-    QJsonObject createNewGroup(const QString& groupName, bool isPasskeysGroup = false);
+    QJsonObject createNewGroup(const QString& groupName,
+                               const QSharedPointer<Database>& selectedDb = {},
+                               bool isPasskeysGroup = false);
     QString getCurrentTotp(const QString& uuid);
     void showPasswordGenerator(const KeyPairMessage& keyPairMessage);
     bool isPasswordGeneratorRequested() const;
@@ -138,6 +140,7 @@ public:
 signals:
     void requestUnlock();
     void passwordGenerated(QLocalSocket* socket, const QString& password, const QString& nonce);
+    void databaseChanged();
 
 public slots:
     void databaseLocked(DatabaseWidget* dbWidget);
@@ -164,6 +167,7 @@ private:
         HiddenInSystemTray
     };
 
+    void connectCloseSignals(const QDialog& dialog);
     QList<Entry*> searchEntries(const QSharedPointer<Database>& db,
                                 const QString& siteUrl,
                                 const QString& formUrl,
@@ -172,7 +176,7 @@ private:
     QList<Entry*>
     searchEntries(const QString& siteUrl, const QString& formUrl, const StringPairList& keyList, bool passkey = false);
     QList<Entry*> sortEntries(QList<Entry*>& entries, const QString& siteUrl, const QString& formUrl);
-    QList<Entry*> confirmEntries(QList<Entry*>& entriesToConfirm,
+    QList<Entry*> confirmEntries(QList<EntryItem>& entriesToConfirm,
                                  const EntryParameters& entryParameters,
                                  const QString& siteHost,
                                  const QString& formUrl,
@@ -188,10 +192,10 @@ private:
     bool
     shouldIncludeEntry(Entry* entry, const QString& url, const QString& submitUrl, const bool omitWwwSubdomain = false);
 
-    QList<Entry*> getPasskeyEntries(const QString& rpId, const StringPairList& keyList);
-    QList<Entry*>
+    QList<QPointer<Entry>> getPasskeyEntries(const QString& rpId, const StringPairList& keyList);
+    QList<QPointer<Entry>>
     getPasskeyEntriesWithUserHandle(const QString& rpId, const QString& userId, const StringPairList& keyList);
-    QList<Entry*>
+    QList<QPointer<Entry>>
     getPasskeyAllowedEntries(const QJsonObject& assertionOptions, const QString& rpId, const StringPairList& keyList);
     bool isPasskeyCredentialExcluded(const QJsonArray& excludeCredentials,
                                      const QString& rpId,
@@ -225,6 +229,7 @@ private:
 
     friend class TestBrowser;
     friend class TestPasskeys;
+    friend class TestGuiBrowser;
 };
 
 static inline BrowserService* browserService()

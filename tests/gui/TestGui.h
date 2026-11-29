@@ -1,6 +1,7 @@
 /*
  *  Copyright (C) 2011 Felix Geyer <debfx@fobos.de>
  *  Copyright (C) 2017 KeePassXC Team <team@keepassxc.org>
+ *  Copyright (C) 2026 rebaseandpanic <https://github.com/rebaseandpanic>
  *
  *  This program is free software: you can redistribute it and/or modify
  *  it under the terms of the GNU General Public License as published by
@@ -46,6 +47,9 @@ private slots:
     void testAutoreloadDatabase();
     void testTabs();
     void testEditEntry();
+    void testPasswordWhitespace_data();
+    void testPasswordWhitespace();
+    void testRebasedSettings();
     void testSearchEditEntry();
     void testAddEntry();
     void testPasswordEntryEntropy();

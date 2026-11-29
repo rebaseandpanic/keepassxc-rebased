@@ -1,6 +1,7 @@
 /*
  *  Copyright (C) 2026 KeePassXC Team <team@keepassxc.org>
  *  Copyright (C) 2010 Felix Geyer <debfx@fobos.de>
+ *  Copyright (C) 2026 rebaseandpanic <https://github.com/rebaseandpanic>
  *
  *  This program is free software: you can redistribute it and/or modify
  *  it under the terms of the GNU General Public License as published by
@@ -86,7 +87,6 @@ int main(int argc, char* argv[])
     app.setQuitOnLastWindowClosed(false);
     app.setAttribute(Qt::AA_Use96Dpi, true);
     app.applyTheme();
-    QTEST_DISABLE_KEYPAD_NAVIGATION
     TestGui tc;
     QTEST_SET_MAIN_SOURCE_PATH
     return QTest::qExec(&tc, argc, argv);
@@ -97,7 +97,8 @@ void TestGui::initTestCase()
     QVERIFY(Crypto::init());
 
     // Create temporary config file
-    Config::createConfigFromFile(TemporaryFile::createTempConfigFile(), {});
+    const auto configFile = TemporaryFile::createTempConfigFile();
+    Config::createConfigFromFile(configFile, configFile);
 
     QLocale::setDefault(QLocale::c());
     Application::bootstrap();
@@ -765,6 +766,77 @@ void TestGui::testEditEntry()
     QCOMPARE(entry->url(), QString("multiline url"));
 }
 
+void TestGui::testRebasedSettings()
+{
+    config()->set(Config::Rebased_QuickUnlockAutoPrompt, false);
+    config()->set(Config::Rebased_SearchAllKeyboardLayouts, false);
+    config()->set(Config::Rebased_SearchKeyboardLayoutsMinimumLength, 4);
+    config()->set(Config::Security_ClearClipboardTimeout, 17);
+    ApplicationSettingsWidget settings;
+    settings.loadSettings();
+
+    auto* autoPrompt = settings.findChild<QCheckBox*>("quickUnlockAutoPromptCheckBox");
+    auto* quickUnlock = settings.findChild<QCheckBox*>("quickUnlockCheckBox");
+    QVERIFY(autoPrompt);
+    QVERIFY(quickUnlock);
+    QVERIFY(!autoPrompt->isChecked());
+    QVERIFY(!autoPrompt->isEnabled());
+    quickUnlock->setChecked(true);
+    QCOMPARE(autoPrompt->isEnabled(), quickUnlock->isEnabled());
+    autoPrompt->setChecked(true);
+
+    auto* layouts = settings.findChild<QCheckBox*>("searchAllKeyboardLayoutsCheckBox");
+    auto* length = settings.findChild<QSpinBox*>("searchKeyboardLayoutsMinimumLengthSpinBox");
+    if (layouts) {
+        QVERIFY(length);
+        QVERIFY(!layouts->isChecked());
+        QCOMPARE(length->value(), 4);
+        QVERIFY(!length->isEnabled());
+        layouts->setChecked(true);
+        QVERIFY(length->isEnabled());
+        length->setValue(3);
+    }
+    QVERIFY(QMetaObject::invokeMethod(&settings, "saveSettings", Qt::DirectConnection));
+    QVERIFY(config()->get(Config::Rebased_QuickUnlockAutoPrompt).toBool());
+    QCOMPARE(config()->get(Config::Security_ClearClipboardTimeout).toInt(), 17);
+    if (layouts) {
+        QVERIFY(config()->get(Config::Rebased_SearchAllKeyboardLayouts).toBool());
+        QCOMPARE(config()->get(Config::Rebased_SearchKeyboardLayoutsMinimumLength).toInt(), 3);
+    }
+    settings.loadSettings();
+    QVERIFY(autoPrompt->isChecked());
+}
+
+void TestGui::testPasswordWhitespace_data()
+{
+    QTest::addColumn<int>("answer");
+    QTest::addColumn<QString>("expected");
+    QTest::newRow("remove") << int(MessageBox::Remove) << QString("test password");
+    QTest::newRow("keep") << int(MessageBox::Cancel) << QString("  test password  ");
+}
+
+void TestGui::testPasswordWhitespace()
+{
+    QFETCH(int, answer);
+    QFETCH(QString, expected);
+    auto* entryView = m_dbWidget->findChild<EntryView*>("entryView");
+    auto* entry = entryView->entryFromIndex(entryView->model()->index(0, 0));
+    QVERIFY(entry);
+    entryView->setCurrentEntry(entry);
+    triggerAction("actionEntryEdit");
+    auto* editor = m_dbWidget->findChild<EditEntryWidget*>("editEntryWidget");
+    auto* password = editor->findChild<PasswordWidget*>("passwordEdit");
+    QVERIFY(password);
+    password->setText("  test password  ");
+    QVERIFY(editor->isModified());
+    auto* buttons = editor->findChild<QDialogButtonBox*>("buttonBox");
+    QVERIFY(buttons);
+    MessageBox::setNextAnswer(static_cast<MessageBox::Button>(answer));
+    QTest::mouseClick(buttons->button(QDialogButtonBox::Apply), Qt::LeftButton);
+    QCOMPARE(entry->password(), expected);
+    QCOMPARE(password->text(), expected);
+}
+
 void TestGui::testSearchEditEntry()
 {
     // Regression test for Issue #1447 -- Uses example from issue description
@@ -969,7 +1041,7 @@ void TestGui::testPasswordEntryEntropy()
     QVERIFY(passwordEdit);
     QTest::mouseClick(passwordEdit, Qt::LeftButton);
 
-#ifdef Q_OS_MAC
+#ifdef Q_OS_MACOS
     QTest::keyClick(passwordEdit, Qt::Key_G, Qt::MetaModifier);
 #else
     QTest::keyClick(passwordEdit, Qt::Key_G, Qt::ControlModifier);
@@ -1030,7 +1102,7 @@ void TestGui::testDicewareEntryEntropy()
     QVERIFY(passwordEdit);
     QTest::mouseClick(passwordEdit, Qt::LeftButton);
 
-#ifdef Q_OS_MAC
+#ifdef Q_OS_MACOS
     QTest::keyClick(passwordEdit, Qt::Key_G, Qt::MetaModifier);
 #else
     QTest::keyClick(passwordEdit, Qt::Key_G, Qt::ControlModifier);

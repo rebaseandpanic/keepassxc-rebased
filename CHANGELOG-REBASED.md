@@ -6,6 +6,8 @@ the KeePassXC version it is based on.
 
 ## Unreleased (based on KeePassXC 2.8.0 development)
 
+Upstream synchronized through `98c81033` (2026-11-28).
+
 ### New Features
 - Search in all keyboard layouts: a search word also matches as if it was typed in any other
   keyboard layout enabled in the system, e.g. `ецшееук` finds `twitter` (macOS, Windows; enabled
@@ -29,3 +31,6 @@ the KeePassXC version it is based on.
 - Include license texts and copyright notices in application packages, with support for collected
   notices of bundled third-party libraries
 - macOS: check that notarization was accepted and validate the stapled notarization ticket
+- Preserve numeric comparison of `-rebasedN` releases alongside the updated upstream version checker
+- Save the trimmed password when accepting the upstream warning about leading or trailing spaces;
+  keeping the spaces leaves the password unchanged
