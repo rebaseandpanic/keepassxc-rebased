@@ -40,3 +40,4 @@ Upstream synchronized through `98c81033` (2026-11-28).
   preserve accepted external edits without applying stale changes to removed or replaced attachments
 - Recognize local clipboard file URLs with a `localhost` host; ignore remote file URLs
 - macOS: bundle the Qt SVG icon engine so entry editor and other application icons render correctly
+- macOS: use numeric bundle version fields and a separate build number for distribution
