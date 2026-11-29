@@ -17,9 +17,17 @@
 
 #include "MacPasteboard.h"
 
+namespace
+{
+    constexpr QLatin1String PngMime("image/png");
+    constexpr QLatin1String PngUti("public.png");
+}
+
 QString MacPasteboard::utiForMime(const QString& mime) const
 {
-    if (mime == QLatin1String("text/plain")) {
+    if (mime == PngMime) {
+        return PngUti;
+    } else if (mime == QLatin1String("text/plain")) {
         return QLatin1String("public.utf8-plain-text");
     } else if (mime == QLatin1String("application/x-nspasteboard-concealed-type")) {
         return QLatin1String("org.nspasteboard.ConcealedType");
@@ -46,6 +54,8 @@ QString MacPasteboard::utiForMime(const QString& mime) const
 
 QString MacPasteboard::mimeForUti(const QString& uti) const
 {
+    if (uti == PngUti)
+        return PngMime;
     if (uti == QLatin1String("public.utf8-plain-text"))
         return QLatin1String("text/plain");
     if (uti == QLatin1String("org.nspasteboard.ConcealedType"))
@@ -55,20 +65,18 @@ QString MacPasteboard::mimeForUti(const QString& uti) const
     return {};
 }
 
-bool MacPasteboard::canConvert(const QString& mime, const QString& uti) const
-{
-    Q_UNUSED(mime);
-    Q_UNUSED(uti);
-    return true;
-}
-
 QVariant MacPasteboard::convertToMime(const QString& mime, const QList<QByteArray>& data, const QString& uti) const
 {
+    if (data.isEmpty() || uti.isEmpty() || utiForMime(mime) != uti) {
+        return {};
+    }
     if (data.count() > 1)
         qWarning("QMime::convertToMime: Cannot handle multiple member data");
     const QByteArray& firstData = data.first();
     QVariant ret;
-    if (uti == QLatin1String("public.utf8-plain-text")) {
+    if (uti == PngUti) {
+        ret = firstData;
+    } else if (uti == QLatin1String("public.utf8-plain-text")) {
         ret = QString::fromUtf8(firstData);
     } else if (uti == QLatin1String("org.nspasteboard.ConcealedType")) {
         ret = QString::fromUtf8(firstData);
@@ -84,7 +92,13 @@ QVariant MacPasteboard::convertToMime(const QString& mime, const QList<QByteArra
 
 QList<QByteArray> MacPasteboard::convertFromMime(const QString& mime, const QVariant& data, const QString& uti) const
 {
-    Q_UNUSED(mime);
+    if (uti.isEmpty() || utiForMime(mime) != uti) {
+        return {};
+    }
+    if (uti == PngUti) {
+        const auto png = data.toByteArray();
+        return png.isEmpty() ? QList<QByteArray>{} : QList<QByteArray>{png};
+    }
 
     QList<QByteArray> ret;
     QString dataString = data.toString();

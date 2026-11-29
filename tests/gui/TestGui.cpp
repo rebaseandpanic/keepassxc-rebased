@@ -20,9 +20,13 @@
 #include "TestGui.h"
 #include "gui/Application.h"
 
+#include <QBuffer>
 #include <QCheckBox>
 #include <QClipboard>
 #include <QDialog>
+#include <QFile>
+#include <QImage>
+#include <QKeySequence>
 #include <QListWidget>
 #include <QMenu>
 #include <QMenuBar>
@@ -30,13 +34,17 @@
 #include <QPlainTextEdit>
 #include <QPushButton>
 #include <QRadioButton>
+#include <QScopeGuard>
 #include <QSignalSpy>
 #include <QSpinBox>
+#include <QTableView>
 #include <QTableWidget>
+#include <QTemporaryDir>
 #include <QTest>
 #include <QToolBar>
 
 #include "config-keepassx-tests.h"
+#include "core/EntryAttachments.h"
 #include "core/PasswordHealth.h"
 #include "core/Tools.h"
 #include "crypto/Crypto.h"
@@ -805,6 +813,203 @@ void TestGui::testRebasedSettings()
     }
     settings.loadSettings();
     QVERIFY(autoPrompt->isChecked());
+}
+
+void TestGui::testPasteAttachmentFiles()
+{
+    QTemporaryDir files;
+    QVERIFY(files.isValid());
+    QVERIFY(QDir(files.path()).mkdir("other"));
+
+    const auto filename = QString::fromUtf8("pièce jointe.bin");
+    const QByteArray payload("file\0bytes", 10);
+    QFile original(files.filePath(filename));
+    QVERIFY(original.open(QIODevice::WriteOnly));
+    QCOMPARE(original.write(payload), payload.size());
+    original.close();
+
+    QFile sameName(files.filePath(QStringLiteral("other/") + filename));
+    QVERIFY(sameName.open(QIODevice::WriteOnly));
+    QCOMPARE(sameName.write("replacement"), 11);
+    sameName.close();
+
+    QFile empty(files.filePath("empty.txt"));
+    QVERIFY(empty.open(QIODevice::WriteOnly));
+    empty.close();
+
+    auto* entryView = m_dbWidget->findChild<EntryView*>("entryView");
+    QVERIFY(entryView);
+    auto* entry = entryView->entryFromIndex(entryView->model()->index(0, 0));
+    QVERIFY(entry);
+    entryView->setCurrentEntry(entry);
+    triggerAction("actionEntryEdit");
+    auto* editor = m_dbWidget->findChild<EditEntryWidget*>("editEntryWidget");
+    QVERIFY(editor);
+    editor->switchToPage(EditEntryWidget::Page::Advanced);
+    auto* paste = editor->findChild<QPushButton*>("pasteAttachmentButton");
+    auto* buttons = editor->findChild<QDialogButtonBox*>("buttonBox");
+    QVERIFY(paste);
+    QVERIFY(buttons);
+
+    auto* clipboard = QApplication::clipboard();
+    const auto cleanup = qScopeGuard([clipboard] {
+        clipboard->clear();
+        MessageBox::setNextAnswer(MessageBox::NoButton);
+    });
+    const QList<QUrl> urls{QUrl::fromLocalFile(original.fileName()),
+                           QUrl::fromLocalFile(sameName.fileName()),
+                           QUrl::fromLocalFile(empty.fileName()),
+                           QUrl::fromLocalFile(files.filePath("missing")),
+                           QUrl("https://example.invalid/remote.bin")};
+    auto* mime = new QMimeData;
+    mime->setUrls(urls);
+    QImage image(1, 1, QImage::Format_ARGB32);
+    image.fill(Qt::green);
+    mime->setImageData(image);
+    clipboard->setMimeData(mime);
+
+    MessageBox::setNextAnswer(MessageBox::No);
+    QTest::mouseClick(paste, Qt::LeftButton);
+    QCOMPARE(clipboard->mimeData()->urls(), urls);
+    QVERIFY(original.exists());
+    QVERIFY(sameName.exists());
+    QVERIFY(empty.exists());
+    QTest::mouseClick(buttons->button(QDialogButtonBox::Ok), Qt::LeftButton);
+
+    QCOMPARE(entry->attachments()->keys(), (QStringList{"empty.txt", filename}));
+    QCOMPARE(entry->attachments()->value(filename), payload);
+    QVERIFY(entry->attachments()->value("empty.txt").isEmpty());
+}
+
+void TestGui::testPasteAttachmentImages()
+{
+    auto* entryView = m_dbWidget->findChild<EntryView*>("entryView");
+    QVERIFY(entryView);
+    auto* entry = entryView->entryFromIndex(entryView->model()->index(0, 0));
+    QVERIFY(entry);
+    entryView->setCurrentEntry(entry);
+    triggerAction("actionEntryEdit");
+    auto* editor = m_dbWidget->findChild<EditEntryWidget*>("editEntryWidget");
+    QVERIFY(editor);
+    editor->switchToPage(EditEntryWidget::Page::Advanced);
+    auto* view = editor->findChild<QTableView*>("attachmentsView");
+    auto* buttons = editor->findChild<QDialogButtonBox*>("buttonBox");
+    QVERIFY(view);
+    QVERIFY(buttons);
+    view->setFocus();
+    QTRY_COMPARE(QApplication::focusWidget(), view);
+
+    auto* clipboard = QApplication::clipboard();
+    const auto cleanup = qScopeGuard([clipboard] { clipboard->clear(); });
+    const QKeySequence pasteKey(QKeySequence::Paste);
+    auto* invalid = new QMimeData;
+    invalid->setData("image/png", "not an image");
+    clipboard->setMimeData(invalid);
+    QTest::keySequence(view, pasteKey);
+    QCOMPARE(view->model()->rowCount(), 0);
+    QVERIFY(!editor->isModified());
+
+    QImage image(2, 3, QImage::Format_ARGB32);
+    image.fill(Qt::red);
+    image.setPixelColor(1, 2, Qt::transparent);
+
+    QByteArray png;
+    QBuffer buffer(&png);
+    QVERIFY(buffer.open(QIODevice::WriteOnly));
+    QVERIFY(image.save(&buffer, "PNG"));
+    auto* mime = new QMimeData;
+    mime->setData("image/png", png);
+    clipboard->setMimeData(mime);
+    QTest::keySequence(view, pasteKey);
+    QTRY_COMPARE(view->model()->rowCount(), 1);
+
+    clipboard->setImage(image);
+    QTest::keySequence(view, pasteKey);
+    QTRY_COMPARE(view->model()->rowCount(), 2);
+    const auto second = view->model()->index(1, 0);
+    QCOMPARE(second.data().toString(), QStringLiteral("Clipboard Image_1.png"));
+
+    view->setCurrentIndex(second);
+    view->edit(second);
+    auto* name = view->findChild<QLineEdit*>();
+    QVERIFY(name);
+    QTRY_COMPARE(QApplication::focusWidget(), name);
+    const QString newName = QStringLiteral("Renamed.png");
+    auto* nameMime = new QMimeData;
+    nameMime->setImageData(image);
+    nameMime->setText(newName);
+    clipboard->setMimeData(nameMime);
+    name->selectAll();
+    QTest::keySequence(name, pasteKey);
+    QCOMPARE(name->text(), newName);
+    QTest::keyClick(name, Qt::Key_Return);
+    QTest::mouseClick(buttons->button(QDialogButtonBox::Ok), Qt::LeftButton);
+
+    const QStringList names{"Clipboard Image.png", newName};
+    QCOMPARE(entry->attachments()->keys(), names);
+    for (const auto& filename : names) {
+        const auto attachment = QImage::fromData(entry->attachments()->value(filename), "PNG");
+        QCOMPARE(attachment.size(), QSize(2, 3));
+        QCOMPARE(attachment.pixelColor(0, 0), QColor(Qt::red));
+        QCOMPARE(attachment.pixelColor(1, 2).alpha(), 0);
+    }
+}
+
+void TestGui::testPasteAttachmentAfterApply_data()
+{
+    QTest::addColumn<bool>("discard");
+    QTest::newRow("discard") << true;
+    QTest::newRow("accept") << false;
+}
+
+void TestGui::testPasteAttachmentAfterApply()
+{
+    QFETCH(bool, discard);
+    auto* entryView = m_dbWidget->findChild<EntryView*>("entryView");
+    QVERIFY(entryView);
+    auto* entry = entryView->entryFromIndex(entryView->model()->index(0, 0));
+    QVERIFY(entry);
+    entryView->setCurrentEntry(entry);
+    triggerAction("actionEntryEdit");
+    auto* editor = m_dbWidget->findChild<EditEntryWidget*>("editEntryWidget");
+    QVERIFY(editor);
+    editor->switchToPage(EditEntryWidget::Page::Advanced);
+    auto* paste = editor->findChild<QPushButton*>("pasteAttachmentButton");
+    auto* buttons = editor->findChild<QDialogButtonBox*>("buttonBox");
+    QVERIFY(paste);
+    QVERIFY(buttons);
+
+    auto* clipboard = QApplication::clipboard();
+    const auto cleanup = qScopeGuard([clipboard] {
+        clipboard->clear();
+        MessageBox::setNextAnswer(MessageBox::NoButton);
+    });
+    QImage image(1, 1, QImage::Format_ARGB32);
+    image.fill(Qt::red);
+    clipboard->setImage(image);
+    QTest::mouseClick(paste, Qt::LeftButton);
+    QVERIFY(entry->attachments()->isEmpty());
+    QTest::mouseClick(buttons->button(QDialogButtonBox::Apply), Qt::LeftButton);
+    QCOMPARE(entry->attachments()->keys(), QStringList{"Clipboard Image.png"});
+
+    image.fill(Qt::blue);
+    clipboard->setImage(image);
+    QTest::mouseClick(paste, Qt::LeftButton);
+    QCOMPARE(entry->attachments()->keys(), QStringList{"Clipboard Image.png"});
+
+    if (discard) {
+        MessageBox::setNextAnswer(MessageBox::Discard);
+        QTest::mouseClick(buttons->button(QDialogButtonBox::Cancel), Qt::LeftButton);
+        QCOMPARE(entry->attachments()->keys(), QStringList{"Clipboard Image.png"});
+    } else {
+        QTest::mouseClick(buttons->button(QDialogButtonBox::Ok), Qt::LeftButton);
+        QCOMPARE(entry->attachments()->keys(), (QStringList{"Clipboard Image.png", "Clipboard Image_1.png"}));
+        const auto second = QImage::fromData(entry->attachments()->value("Clipboard Image_1.png"), "PNG");
+        QCOMPARE(second.pixelColor(0, 0), QColor(Qt::blue));
+    }
+    QCOMPARE(m_dbWidget->currentMode(), DatabaseWidget::Mode::ViewMode);
+    const auto first = QImage::fromData(entry->attachments()->value("Clipboard Image.png"), "PNG");
+    QCOMPARE(first.pixelColor(0, 0), QColor(Qt::red));
 }
 
 void TestGui::testPasswordWhitespace_data()

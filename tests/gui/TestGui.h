@@ -47,6 +47,10 @@ private slots:
     void testAutoreloadDatabase();
     void testTabs();
     void testEditEntry();
+    void testPasteAttachmentFiles();
+    void testPasteAttachmentImages();
+    void testPasteAttachmentAfterApply_data();
+    void testPasteAttachmentAfterApply();
     void testPasswordWhitespace_data();
     void testPasswordWhitespace();
     void testRebasedSettings();

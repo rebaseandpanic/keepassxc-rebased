@@ -31,7 +31,6 @@ public:
     {
     }
 
-    bool canConvert(const QString& mime, const QString& uti) const;
     QString mimeForUti(const QString& uti) const override;
     QString utiForMime(const QString& mime) const override;
     QVariant convertToMime(const QString& mime, const QList<QByteArray>& data, const QString& uti) const override;

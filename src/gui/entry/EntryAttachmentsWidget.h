@@ -29,6 +29,7 @@ namespace Ui
 class QByteArray;
 class EntryAttachments;
 class EntryAttachmentsModel;
+class QShortcut;
 
 class EntryAttachmentsWidget : public QWidget
 {
@@ -57,6 +58,7 @@ signals:
 
 private slots:
     void insertAttachments();
+    void pasteAttachments();
     void newAttachments();
     void editSelectedAttachment();
     void previewSelectedAttachment();
@@ -71,15 +73,17 @@ private slots:
 private:
     void updateLinesVisibility();
 
-    bool insertAttachments(const QStringList& fileNames, QString& errorMessage);
-
-    QStringList confirmAttachmentSelection(const QStringList& filenames);
+    bool insertAttachmentFiles(const QStringList& filenames, bool confirm);
+    bool confirmLargeAttachment(const QString& name, qint64 size);
+    bool canEditAttachments(quint64 context) const;
 
     bool eventFilter(QObject* watched, QEvent* event) override;
 
     QScopedPointer<Ui::EntryAttachmentsWidget> m_ui;
     QPointer<EntryAttachments> m_entryAttachments;
     QPointer<EntryAttachmentsModel> m_attachmentsModel;
+    QShortcut* m_pasteShortcut = nullptr;
+    quint64 m_attachmentContext = 0;
     QStringList m_pendingChanges;
     bool m_readOnly;
     bool m_buttonsVisible;
