@@ -1101,17 +1101,40 @@ void TestGui::testOpenAttachmentSurvivesEntryEdit()
         QCOMPARE(m_openedAttachmentPath, external.fileName());
     }
 
+    const QByteArray workingData("working data");
     MessageBox::setNextAnswer(MessageBox::Save);
     QVERIFY(external.open(QIODevice::WriteOnly | QIODevice::Truncate));
-    QCOMPARE(external.write("working data"), 12);
+    QCOMPARE(external.write(workingData), workingData.size());
     external.close();
     QTRY_VERIFY_WITH_TIMEOUT(editor->isModified(), 10000);
     QCOMPARE(entry->attachments()->value(filename), expected);
 
-    MessageBox::setNextAnswer(MessageBox::Discard);
+    m_openedAttachmentPath.clear();
+    view->selectRow(0);
+    QTest::mouseClick(open, Qt::LeftButton);
+    QCOMPARE(m_openedAttachmentPath, external.fileName());
+    QVERIFY(external.open(QIODevice::ReadOnly));
+    QCOMPARE(external.readAll(), workingData);
+    external.close();
+
+    const QByteArray nextWorkingData("next external edit");
+    QSignalSpy attachmentChanged(view->model(), &QAbstractItemModel::dataChanged);
+    MessageBox::setNextAnswer(MessageBox::Save);
+    QVERIFY(external.open(QIODevice::WriteOnly | QIODevice::Truncate));
+    QCOMPARE(external.write(nextWorkingData), nextWorkingData.size());
+    external.close();
+    QTRY_VERIFY_WITH_TIMEOUT(!attachmentChanged.isEmpty(), 10000);
+    QCOMPARE(entry->attachments()->value(filename), expected);
+
+    if (replace) {
+        QTest::mouseClick(buttons->button(QDialogButtonBox::Apply), Qt::LeftButton);
+        QVERIFY(!editor->isModified());
+    } else {
+        MessageBox::setNextAnswer(MessageBox::Discard);
+    }
     QTest::mouseClick(buttons->button(QDialogButtonBox::Cancel), Qt::LeftButton);
     QCOMPARE(m_dbWidget->currentMode(), DatabaseWidget::Mode::ViewMode);
-    QCOMPARE(entry->attachments()->value(filename), expected);
+    QCOMPARE(entry->attachments()->value(filename), replace ? nextWorkingData : expected);
     QVERIFY(external.exists());
 
     MessageBox::setNextAnswer(MessageBox::Save);

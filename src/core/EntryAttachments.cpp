@@ -336,6 +336,30 @@ bool EntryAttachments::openAttachment(const QString& key, QString* errorMessage)
         m_openedAttachmentVersions.insert(key, attachmentData);
     }
 
+    return openWatchedFile(key, errorMessage);
+}
+
+bool EntryAttachments::openAttachmentForEditor(EntryAttachments& editor, const QString& key, QString* errorMessage)
+{
+    if (&editor != m_externalEditTarget.data() || m_externalEditRemoved.contains(key)
+        || editor.m_openedAttachments.contains(key) || !hasKey(key) || !editor.hasKey(key)) {
+        return editor.openAttachment(key, errorMessage);
+    }
+
+    const auto acceptedVersion = m_externalEditVersions.constFind(key);
+    if (acceptedVersion != m_externalEditVersions.cend()) {
+        if (hasCurrentOpenAttachment(key) && acceptedVersion.value() == editor.value(key)) {
+            // The watched file already holds the external edit accepted by the editor.
+            return openWatchedFile(key, errorMessage);
+        }
+    } else if (value(key) == editor.value(key)) {
+        return openAttachment(key, errorMessage);
+    }
+    return editor.openAttachment(key, errorMessage);
+}
+
+bool EntryAttachments::openWatchedFile(const QString& key, QString* errorMessage) const
+{
     const bool openOk = QDesktopServices::openUrl(QUrl::fromLocalFile(m_openedAttachments.value(key)));
     if (!openOk && errorMessage) {
         *errorMessage = tr("Cannot open file \"%1\"").arg(key);
@@ -378,13 +402,6 @@ void EntryAttachments::clearExternalEditTarget(const EntryAttachments* target)
         m_externalEditRemoved.clear();
         m_externalEditVersions.clear();
     }
-}
-
-bool EntryAttachments::canOpenSavedAttachment(const EntryAttachments* editor, const QString& key) const
-{
-    return editor && editor == m_externalEditTarget.data() && !m_externalEditRemoved.contains(key)
-           && !editor->m_openedAttachments.contains(key) && hasKey(key) && editor->hasKey(key)
-           && value(key) == editor->value(key);
 }
 
 bool EntryAttachments::canApplyExternalChange(const EntryAttachments* target,

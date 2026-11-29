@@ -45,7 +45,6 @@ private slots:
     void checkFileChanged();
 
 private:
-    QByteArray calculateChecksum();
     bool shouldIgnoreChanges();
 
     QString m_filePath;
@@ -55,6 +54,7 @@ private:
     QTimer m_fileIgnoreDelayTimer;
     QTimer m_fileChecksumTimer;
     int m_fileChecksumSizeBytes = -1;
+    quint64 m_checksumGeneration = 0;
     bool m_ignoreFileChange = false;
     bool m_paused = false;
 };

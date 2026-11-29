@@ -19,9 +19,31 @@
 
 #include "core/AsyncTask.h"
 
+#include <QCryptographicHash>
+#include <QFile>
+
 #ifdef Q_OS_LINUX
 #include <sys/statfs.h>
 #endif
+
+namespace
+{
+    QByteArray calculateChecksum(const QString& path, int sizeBytes, const QByteArray& lastChecksum)
+    {
+        QFile file(path);
+        if (!path.isEmpty() && file.open(QFile::ReadOnly)) {
+            QCryptographicHash hash(QCryptographicHash::Sha256);
+            if (sizeBytes > 0) {
+                hash.addData(file.read(sizeBytes));
+            } else {
+                hash.addData(&file);
+            }
+            return hash.result();
+        }
+        // Keep the last checksum when a network share is temporarily unreadable.
+        return lastChecksum;
+    }
+} // namespace
 
 FileWatcher::FileWatcher(QObject* parent)
     : QObject(parent)
@@ -62,16 +84,16 @@ void FileWatcher::start(const QString& filePath, int checksumIntervalSeconds, in
 
     // Handle file checksum
     m_fileChecksumSizeBytes = checksumSizeKibibytes * 1024;
-    m_fileChecksum = calculateChecksum();
+    m_fileChecksum = calculateChecksum(m_filePath, m_fileChecksumSizeBytes, m_fileChecksum);
     if (checksumIntervalSeconds > 0) {
         m_fileChecksumTimer.start(checksumIntervalSeconds * 1000);
     }
-
-    m_ignoreFileChange = false;
 }
 
 void FileWatcher::stop()
 {
+    ++m_checksumGeneration;
+    m_ignoreFileChange = false;
     if (!m_filePath.isEmpty()) {
         m_fileWatcher.removePath(m_filePath);
     }
@@ -105,7 +127,7 @@ bool FileWatcher::shouldIgnoreChanges()
 
 bool FileWatcher::hasSameFileChecksum()
 {
-    return calculateChecksum() == m_fileChecksum;
+    return calculateChecksum(m_filePath, m_fileChecksumSizeBytes, m_fileChecksum) == m_fileChecksum;
 }
 
 void FileWatcher::checkFileChanged()
@@ -116,10 +138,16 @@ void FileWatcher::checkFileChanged()
 
     // Prevent reentrance
     m_ignoreFileChange = true;
+    const auto generation = m_checksumGeneration;
 
-    AsyncTask::runThenCallback([this] { return calculateChecksum(); },
+    AsyncTask::runThenCallback([path = m_filePath, sizeBytes = m_fileChecksumSizeBytes, lastChecksum = m_fileChecksum] {
+                                   return calculateChecksum(path, sizeBytes, lastChecksum);
+                               },
                                this,
-                               [this](const QByteArray& checksum) {
+                               [this, generation](const QByteArray& checksum) {
+                                   if (generation != m_checksumGeneration) {
+                                       return;
+                                   }
                                    if (checksum != m_fileChecksum) {
                                        m_fileChecksum = checksum;
                                        m_fileChangeDelayTimer.start(0);
@@ -127,21 +155,4 @@ void FileWatcher::checkFileChanged()
 
                                    m_ignoreFileChange = false;
                                });
-}
-
-QByteArray FileWatcher::calculateChecksum()
-{
-    QFile file(m_filePath);
-    if (!m_filePath.isEmpty() && file.open(QFile::ReadOnly)) {
-        QCryptographicHash hash(QCryptographicHash::Sha256);
-        if (m_fileChecksumSizeBytes > 0) {
-            hash.addData(file.read(m_fileChecksumSizeBytes));
-        } else {
-            hash.addData(&file);
-        }
-        return hash.result();
-    }
-    // If we fail to open the file return the last known checksum, this
-    // prevents unnecessary merge requests on intermittent network shares
-    return m_fileChecksum;
 }

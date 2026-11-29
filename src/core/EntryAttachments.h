@@ -52,9 +52,9 @@ public:
     bool operator!=(const EntryAttachments& other) const;
     int attachmentsSize() const;
     bool openAttachment(const QString& key, QString* errorMessage = nullptr);
+    bool openAttachmentForEditor(EntryAttachments& editor, const QString& key, QString* errorMessage);
     void setExternalEditTarget(EntryAttachments* target);
     void clearExternalEditTarget(const EntryAttachments* target);
-    bool canOpenSavedAttachment(const EntryAttachments* editor, const QString& key) const;
     bool canApplyExternalChange(const EntryAttachments* target, const QString& key, const QString& path) const;
     void applyExternalChange(EntryAttachments* target, const QString& key, const QString& path, const QByteArray& data);
 
@@ -76,6 +76,7 @@ private:
     void replaceAttachmentData(const EntryAttachments* other);
     bool hasCurrentOpenAttachment(const QString& key) const;
     void takeOpenAttachment(EntryAttachments* source, const QString& key);
+    bool openWatchedFile(const QString& key, QString* errorMessage) const;
 
     QMap<QString, QByteArray> m_attachments;
     QHash<QString, QString> m_openedAttachments;

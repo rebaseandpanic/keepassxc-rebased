@@ -590,8 +590,8 @@ void EntryAttachmentsWidget::saveSelectedAttachments()
 
 bool EntryAttachmentsWidget::openAttachment(const QString& key, QString& errorMessage)
 {
-    if (m_savedAttachments && m_savedAttachments->canOpenSavedAttachment(m_entryAttachments, key)) {
-        return m_savedAttachments->openAttachment(key, &errorMessage);
+    if (m_savedAttachments) {
+        return m_savedAttachments->openAttachmentForEditor(*m_entryAttachments, key, &errorMessage);
     }
     return m_entryAttachments->openAttachment(key, &errorMessage);
 }
