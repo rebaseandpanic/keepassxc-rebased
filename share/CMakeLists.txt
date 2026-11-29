@@ -1,5 +1,6 @@
 #  Copyright (C) 2011 Felix Geyer <debfx@fobos.de>
 #  Copyright (C) 2017 KeePassXC Team <team@keepassxc.org>
+#  Copyright (C) 2026 rebaseandpanic <https://github.com/rebaseandpanic>
 #
 #  This program is free software: you can redistribute it and/or modify
 #  it under the terms of the GNU General Public License as published by
@@ -18,6 +19,17 @@ add_subdirectory(translations)
 
 file(GLOB wordlists_files "wordlists/*.wordlist")
 install(FILES ${wordlists_files} DESTINATION ${DATA_INSTALL_DIR}/wordlists)
+
+# Keep the upstream notices and license texts with distributed binaries.
+file(GLOB license_files "${CMAKE_SOURCE_DIR}/LICENSE.*")
+install(FILES ${license_files} "${CMAKE_SOURCE_DIR}/COPYING"
+        "${CMAKE_SOURCE_DIR}/NOTICE-REBASED.txt"
+        "${CMAKE_SOURCE_DIR}/README.md" "${CMAKE_SOURCE_DIR}/CHANGELOG-REBASED.md"
+        DESTINATION ${DATA_INSTALL_DIR}/licenses)
+set(WITH_XC_THIRD_PARTY_LICENSE_DIR "" CACHE PATH "Collected notices of bundled third-party dependencies")
+if(WITH_XC_THIRD_PARTY_LICENSE_DIR)
+    install(DIRECTORY "${WITH_XC_THIRD_PARTY_LICENSE_DIR}/" DESTINATION ${DATA_INSTALL_DIR}/licenses/third-party)
+endif()
 
 # Copy wordlists to build dir for use in tests
 file(COPY "wordlists" DESTINATION ${CMAKE_CURRENT_BINARY_DIR})

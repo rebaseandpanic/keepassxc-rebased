@@ -1,0 +1,23 @@
+KeePassXC Rebased
+Copyright (C) 2026 rebaseandpanic <https://github.com/rebaseandpanic>
+
+This is a modified, unofficial fork of KeePassXC. It is not affiliated with
+or supported by the KeePassXC Team. Original authors' copyright notices and
+licenses are retained in COPYING, LICENSE.* and the individual source files.
+Fork changes are described in CHANGELOG-REBASED.md and the Git history.
+Release preparation changes dated 2026-10-19 include macOS packaging,
+organization-specific signing configuration and distribution of notices.
+
+The application source is available under GPL version 2 or, at your option,
+version 3, subject to individual files' licenses. macOS binaries bundled with
+Apache-2.0 dependencies are distributed under GPL version 3. Third-party
+components retain their own licenses. See LICENSE.GPL-3 for the GPLv3 terms,
+including the disclaimer of warranty.
+
+Source repository: https://github.com/rebaseandpanic/keepassxc-rebased
+
+Binary redistributors must supply the corresponding source for the exact
+application and bundled components, including applicable patches and build
+scripts, as required by their respective licenses. A source archive of this
+repository alone does not include the external libraries bundled in a DMG.
+The GPL does not grant rights to upstream trademarks.

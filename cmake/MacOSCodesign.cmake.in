@@ -1,4 +1,5 @@
 #  Copyright (C) 2025 KeePassXC Team <team@keepassxc.org>
+#  Copyright (C) 2026 rebaseandpanic <https://github.com/rebaseandpanic>
 #
 #  This program is free software: you can redistribute it and/or modify
 #  it under the terms of the GNU General Public License as published by
@@ -19,11 +20,22 @@ if(NOT CPACK_PACKAGE_FILES)     # PRE_BUILD: Sign binaries
 
     set(PROGNAME "@PROGNAME@")
     set(CODESIGN_IDENTITY "@WITH_XC_CODESIGN_IDENTITY@")
-    set(ENTITLEMENTS @MACOSX_BUNDLE_APPLE_ENTITLEMENTS@)
-    set(APP_DIR "${CPACK_TEMPORARY_INSTALL_DIRECTORY}/ALL_IN_ONE/${PROGNAME}.app")
+    set(ENTITLEMENTS "@MACOSX_BUNDLE_APPLE_ENTITLEMENTS@")
+    set(APP_DIR "${CPACK_TEMPORARY_DIRECTORY}/${PROGNAME}.app")
+    if(NOT EXISTS "${APP_DIR}")
+        set(APP_DIR "${CPACK_TEMPORARY_INSTALL_DIRECTORY}/ALL_IN_ONE/${PROGNAME}.app")
+    endif()
+    if(NOT EXISTS "${APP_DIR}")
+        message(FATAL_ERROR "Cannot find staged application for signing: ${APP_DIR}")
+    endif()
 
     if(NOT CODESIGN_IDENTITY)
-        message(FATAL_ERROR "No codesign identity specified.")
+        execute_process(COMMAND /usr/bin/codesign --force --deep --sign - "${APP_DIR}"
+                        RESULT_VARIABLE SIGN_RESULT)
+        if(NOT SIGN_RESULT EQUAL 0)
+            message(FATAL_ERROR "Ad-hoc signing of the deployed bundle failed")
+        endif()
+        return()
     endif()
 
     message(STATUS "Codesign identity used: ${CODESIGN_IDENTITY}")
@@ -31,7 +43,7 @@ if(NOT CPACK_PACKAGE_FILES)     # PRE_BUILD: Sign binaries
 
     # Sign all binaries
     execute_process(
-        COMMAND xcrun codesign --sign=${CODESIGN_IDENTITY} --force --options=runtime --deep "${APP_DIR}"
+        COMMAND xcrun codesign --sign=${CODESIGN_IDENTITY} --force --timestamp --options=runtime --deep "${APP_DIR}"
         RESULT_VARIABLE SIGN_RESULT
         OUTPUT_VARIABLE SIGN_OUTPUT
         ERROR_VARIABLE SIGN_ERROR
@@ -43,9 +55,9 @@ if(NOT CPACK_PACKAGE_FILES)     # PRE_BUILD: Sign binaries
         message(FATAL_ERROR "Signing binaries failed: ${SIGN_ERROR}")
     endif()
 
-    # (Re-)Sign main executable with --entitlements
+    # Re-sign the outer bundle with the application's Keychain entitlements.
     execute_process(
-        COMMAND xcrun codesign --sign=${CODESIGN_IDENTITY} --force --options=runtime --entitlements=${ENTITLEMENTS} "${APP_DIR}/Contents/MacOS/${PROGNAME}"
+        COMMAND xcrun codesign --sign=${CODESIGN_IDENTITY} --force --timestamp --options=runtime --entitlements=${ENTITLEMENTS} "${APP_DIR}"
         RESULT_VARIABLE SIGN_RESULT
         OUTPUT_VARIABLE SIGN_OUTPUT
         ERROR_VARIABLE SIGN_ERROR
@@ -55,6 +67,11 @@ if(NOT CPACK_PACKAGE_FILES)     # PRE_BUILD: Sign binaries
     )
     if (NOT SIGN_RESULT EQUAL 0)
         message(FATAL_ERROR "Signing main binary failed: ${SIGN_ERROR}")
+    endif()
+    execute_process(COMMAND /usr/bin/codesign --verify --deep --strict "${APP_DIR}"
+                    RESULT_VARIABLE VERIFY_RESULT)
+    if(NOT VERIFY_RESULT EQUAL 0)
+        message(FATAL_ERROR "The signed bundle failed verification")
     endif()
 
     message(STATUS "${PROGNAME}.app signed successfully.")
@@ -69,7 +86,7 @@ else()       # POST_BUILD: Notarize DMG
         # Submit for notarization
         message(STATUS "Submitting DMG bundle for notarization, this may take while...")
         execute_process(
-                COMMAND xcrun notarytool submit --keychain-profile=${KEYCHAIN_PROFILE} --wait "${DMG_FILE}"
+                COMMAND xcrun notarytool submit --keychain-profile=${KEYCHAIN_PROFILE} --output-format=json --wait "${DMG_FILE}"
                 RESULT_VARIABLE NOTARIZE_RESULT
                 OUTPUT_VARIABLE NOTARIZE_OUTPUT
                 ERROR_VARIABLE NOTARIZE_ERROR
@@ -80,12 +97,15 @@ else()       # POST_BUILD: Notarize DMG
         if (NOT NOTARIZE_RESULT EQUAL 0)
             message(FATAL_ERROR "Notarization failed: ${NOTARIZE_ERROR}")
         endif()
+        if(NOT NOTARIZE_OUTPUT MATCHES "\"status\"[ \t\r\n]*:[ \t\r\n]*\"Accepted\"")
+            message(FATAL_ERROR "Notarization was not accepted: ${NOTARIZE_OUTPUT}")
+        endif()
         message(STATUS "DMG bundle notarized successfully.")
 
         # Staple tickets
         message(STATUS "Stapling notarization ticket...")
         execute_process(
-                COMMAND xcrun stapler staple "${DMG_FILE}" && xcrun stapler validate "${DMG_FILE}"
+                COMMAND xcrun stapler staple "${DMG_FILE}"
                 RESULT_VARIABLE STAPLE_RESULT
                 OUTPUT_VARIABLE STAPLE_OUTPUT
                 ERROR_VARIABLE STAPLE_ERROR
@@ -95,6 +115,11 @@ else()       # POST_BUILD: Notarize DMG
         )
         if (NOT STAPLE_RESULT EQUAL 0)
             message(FATAL_ERROR "Stapling failed: ${STAPLE_ERROR}")
+        endif()
+        execute_process(COMMAND xcrun stapler validate "${DMG_FILE}"
+                        RESULT_VARIABLE VALIDATE_RESULT)
+        if(NOT VALIDATE_RESULT EQUAL 0)
+            message(FATAL_ERROR "Notarization ticket validation failed.")
         endif()
         message(STATUS "DMG bundle notarization ticket stapled successfully.")
     endforeach()

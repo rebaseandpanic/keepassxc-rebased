@@ -449,9 +449,42 @@ if(WIN32)
 elseif(APPLE AND WITH_APP_BUNDLE)
     set(MACOSX_BUNDLE_IDENTIFIER ${KEEPASSXC_APP_ID})
     set(MACOSX_BUNDLE_ICON_NAME keepassxc)
-    set(MACOSX_BUNDLE_APPLE_ENTITLEMENTS "${CMAKE_SOURCE_DIR}/share/macosx/keepassxc.entitlements")
+    set(WITH_XC_TEAM_ID "" CACHE STRING "Apple Developer Team ID of the fork's signing organization")
+    set(WITH_XC_PROVISIONING_PROFILE "" CACHE FILEPATH "Developer ID provisioning profile for the fork")
+    set(MACOSX_BUNDLE_APPLE_ENTITLEMENTS "${CMAKE_CURRENT_BINARY_DIR}/keepassxc.entitlements")
+    if(WITH_XC_CODESIGN_IDENTITY AND (NOT WITH_XC_TEAM_ID OR NOT EXISTS "${WITH_XC_PROVISIONING_PROFILE}"))
+        message(FATAL_ERROR "Signing requires WITH_XC_TEAM_ID and WITH_XC_PROVISIONING_PROFILE for this fork.")
+    endif()
+    if(WITH_XC_PROVISIONING_PROFILE)
+        if(NOT WITH_XC_TEAM_ID)
+            message(FATAL_ERROR "A provisioning profile requires WITH_XC_TEAM_ID")
+        endif()
+        set(DECODED_PROFILE "${CMAKE_CURRENT_BINARY_DIR}/signing-profile.plist")
+        execute_process(COMMAND /usr/bin/security cms -D -i "${WITH_XC_PROVISIONING_PROFILE}"
+                        OUTPUT_FILE "${DECODED_PROFILE}" RESULT_VARIABLE PROFILE_RESULT ERROR_QUIET)
+        if(NOT PROFILE_RESULT EQUAL 0)
+            message(FATAL_ERROR "Cannot decode the provisioning profile")
+        endif()
+        execute_process(COMMAND /usr/libexec/PlistBuddy -c "Print :TeamIdentifier:0" "${DECODED_PROFILE}"
+                        OUTPUT_VARIABLE PROFILE_TEAM OUTPUT_STRIP_TRAILING_WHITESPACE)
+        execute_process(COMMAND /usr/libexec/PlistBuddy -c "Print :Entitlements:com.apple.application-identifier"
+                        "${DECODED_PROFILE}" OUTPUT_VARIABLE PROFILE_APP OUTPUT_STRIP_TRAILING_WHITESPACE)
+        if(NOT PROFILE_TEAM STREQUAL WITH_XC_TEAM_ID OR NOT PROFILE_APP STREQUAL "${WITH_XC_TEAM_ID}.${KEEPASSXC_APP_ID}")
+            message(FATAL_ERROR "Provisioning profile does not match this fork's Team ID and bundle identifier")
+        endif()
+    endif()
+    if(WITH_XC_TEAM_ID)
+        configure_file("${CMAKE_SOURCE_DIR}/share/macosx/keepassxc.entitlements"
+                       "${MACOSX_BUNDLE_APPLE_ENTITLEMENTS}" @ONLY)
+    else()
+        file(WRITE "${MACOSX_BUNDLE_APPLE_ENTITLEMENTS}"
+             "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<plist version=\"1.0\"><dict/></plist>\n")
+    endif()
     configure_file("${CMAKE_SOURCE_DIR}/share/macosx/Info.plist.in" ${CMAKE_CURRENT_BINARY_DIR}/Info.plist)
-    install(FILES "${CMAKE_SOURCE_DIR}/share/macosx/embedded.provisionprofile" DESTINATION ${BUNDLE_INSTALL_DIR})
+    if(WITH_XC_PROVISIONING_PROFILE)
+        install(FILES "${WITH_XC_PROVISIONING_PROFILE}" DESTINATION ${BUNDLE_INSTALL_DIR}
+                RENAME embedded.provisionprofile)
+    endif()
     set(MACOSX_BUNDLE_RESOURCE_FILES
             "${CMAKE_SOURCE_DIR}/share/macosx/Assets.car"
             "${CMAKE_SOURCE_DIR}/share/macosx/keepassxc.icns"
@@ -470,9 +503,9 @@ elseif(APPLE AND WITH_APP_BUNDLE)
     endif()
 
     # Sign binaries
+    configure_file("${CMAKE_SOURCE_DIR}/cmake/MacOSCodesign.cmake.in" "${CMAKE_BINARY_DIR}/MacOSCodesign.cmake" @ONLY)
+    set(CPACK_PRE_BUILD_SCRIPTS "${CMAKE_BINARY_DIR}/MacOSCodesign.cmake")
     if(WITH_XC_CODESIGN_IDENTITY)
-        configure_file("${CMAKE_SOURCE_DIR}/cmake/MacOSCodesign.cmake.in" "${CMAKE_BINARY_DIR}/MacOSCodesign.cmake" @ONLY)
-        set(CPACK_PRE_BUILD_SCRIPTS "${CMAKE_BINARY_DIR}/MacOSCodesign.cmake")
         if(WITH_XC_NOTARY_KEYCHAIN_PROFILE)
             configure_file("${CMAKE_SOURCE_DIR}/cmake/MacOSCodesign.cmake.in" "${CMAKE_BINARY_DIR}/MacOSCodesign.cmake" @ONLY)
             set(CPACK_POST_BUILD_SCRIPTS "${CMAKE_BINARY_DIR}/MacOSCodesign.cmake")

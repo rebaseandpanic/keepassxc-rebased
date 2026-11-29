@@ -22,3 +22,10 @@ the KeePassXC version it is based on.
 - macOS: the app no longer freezes while the Touch ID prompt is shown
 - While a database is being unlocked, its unlock dialog stays open on that database and no database
   tab can be closed until the unlock finishes
+- macOS: configure signing for the fork's own Apple Developer team and provisioning profile;
+  do not bundle the official KeePassXC provisioning profile
+- macOS: deploy only the Qt plugins needed by the application and sign the completed bundle
+  after packaging its resources
+- Include license texts and copyright notices in application packages, with support for collected
+  notices of bundled third-party libraries
+- macOS: check that notarization was accepted and validate the stapled notarization ticket
