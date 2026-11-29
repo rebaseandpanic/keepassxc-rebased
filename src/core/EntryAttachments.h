@@ -24,6 +24,7 @@
 #include <QHash>
 #include <QMap>
 #include <QObject>
+#include <QPointer>
 #include <QSharedPointer>
 #include <QStringList>
 
@@ -49,10 +50,14 @@ public:
     bool operator!=(const EntryAttachments& other) const;
     int attachmentsSize() const;
     bool openAttachment(const QString& key, QString* errorMessage = nullptr);
+    void setExternalEditTarget(EntryAttachments* target);
+    void clearExternalEditTarget(const EntryAttachments* target);
+    bool canApplyExternalChange(const EntryAttachments* target, const QString& key, const QString& path) const;
+    void applyExternalChange(EntryAttachments* target, const QString& key, const QString& path, const QByteArray& data);
 
 signals:
     void keyModified(const QString& key);
-    void valueModifiedExternally(const QString& key, const QString& path);
+    void valueModifiedExternally(EntryAttachments* source, const QString& key, const QString& path);
     void aboutToBeAdded(const QString& key);
     void added(const QString& key);
     void aboutToBeRemoved(const QString& key);
@@ -70,6 +75,9 @@ private:
     QHash<QString, QString> m_openedAttachments;
     QHash<QString, QString> m_openedAttachmentsInverse;
     QHash<QString, QSharedPointer<FileWatcher>> m_attachmentFileWatchers;
+    QHash<QString, QByteArray> m_openedAttachmentVersions;
+    QPointer<EntryAttachments> m_externalEditTarget;
+    QHash<QString, QByteArray> m_externalEditVersions;
 };
 
 #endif // KEEPASSX_ENTRYATTACHMENTS_H

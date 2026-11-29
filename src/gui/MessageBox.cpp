@@ -29,9 +29,6 @@ QWindow* MessageBox::m_overrideParent(nullptr);
 
 MessageBox::Button MessageBox::m_nextAnswer(MessageBox::NoButton);
 
-QHash<QAbstractButton*, MessageBox::Button> MessageBox::m_addedButtonLookup =
-    QHash<QAbstractButton*, MessageBox::Button>();
-
 QMap<MessageBox::Button, std::pair<QString, QMessageBox::ButtonRole>> MessageBox::m_buttonDefs =
     QMap<MessageBox::Button, std::pair<QString, QMessageBox::ButtonRole>>();
 
@@ -104,20 +101,16 @@ MessageBox::Button MessageBox::messageBox(QWidget* parent,
             msgBoxWindow->setTransientParent(m_overrideParent);
         }
 
+        QHash<QAbstractButton*, Button> addedButtons;
         for (uint64_t b = First; b <= Last; b <<= 1) {
             if (b & buttons) {
-                QString buttonText = m_buttonDefs[static_cast<Button>(b)].first;
-                QMessageBox::ButtonRole role = m_buttonDefs[static_cast<Button>(b)].second;
-
-                auto buttonPtr = msgBox.addButton(buttonText, role);
-                m_addedButtonLookup.insert(buttonPtr, static_cast<Button>(b));
-            }
-        }
-
-        if (defaultButton != MessageBox::NoButton) {
-            QList<QAbstractButton*> defPtrList = m_addedButtonLookup.keys(defaultButton);
-            if (defPtrList.count() > 0) {
-                msgBox.setDefaultButton(static_cast<QPushButton*>(defPtrList[0]));
+                const auto button = static_cast<Button>(b);
+                const auto& [buttonText, role] = m_buttonDefs[button];
+                auto* buttonPtr = msgBox.addButton(buttonText, role);
+                addedButtons.insert(buttonPtr, button);
+                if (button == defaultButton) {
+                    msgBox.setDefaultButton(buttonPtr);
+                }
             }
         }
 
@@ -134,9 +127,7 @@ MessageBox::Button MessageBox::messageBox(QWidget* parent,
         msgBox.layout()->setSizeConstraint(QLayout::SetMinimumSize);
         msgBox.exec();
 
-        Button returnButton = m_addedButtonLookup[msgBox.clickedButton()];
-        m_addedButtonLookup.clear();
-        return returnButton;
+        return addedButtons.value(msgBox.clickedButton(), NoButton);
 
     } else {
         MessageBox::Button returnButton = m_nextAnswer;

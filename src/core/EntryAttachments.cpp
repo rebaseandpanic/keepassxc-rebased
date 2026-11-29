@@ -164,8 +164,10 @@ void EntryAttachments::disconnectAndEraseExternalFile(const QString& path)
         m_attachmentFileWatchers.value(path)->stop();
         m_attachmentFileWatchers.remove(path);
 
-        m_openedAttachments.remove(m_openedAttachmentsInverse.value(path));
-        m_openedAttachmentsInverse.remove(path);
+        const auto key = m_openedAttachmentsInverse.take(path);
+        m_openedAttachments.remove(key);
+        m_openedAttachmentVersions.remove(key);
+        m_externalEditVersions.remove(key);
     }
 
     QFile f(path);
@@ -184,10 +186,18 @@ void EntryAttachments::copyDataFrom(const EntryAttachments* other)
     if (*this != *other) {
         emit aboutToBeReset();
 
-        // Reset all externally opened files
-        const auto externalPath = m_openedAttachments.values();
-        for (auto& path : externalPath) {
-            disconnectAndEraseExternalFile(path);
+        const bool fromEditor = other == m_externalEditTarget.data();
+        const auto openKeys = m_openedAttachments.keys();
+        for (const auto& key : openKeys) {
+            if (fromEditor && other->hasKey(key)) {
+                const auto data = other->value(key);
+                if (data == m_openedAttachmentVersions.value(key)
+                    || (m_externalEditVersions.contains(key) && data == m_externalEditVersions.value(key))) {
+                    m_openedAttachmentVersions.insert(key, data);
+                    continue;
+                }
+            }
+            disconnectAndEraseExternalFile(m_openedAttachments.value(key));
         }
 
         m_attachments = other->m_attachments;
@@ -218,8 +228,8 @@ int EntryAttachments::attachmentsSize() const
 
 bool EntryAttachments::openAttachment(const QString& key, QString* errorMessage)
 {
+    const auto attachmentData = value(key);
     if (!m_openedAttachments.contains(key)) {
-        const QByteArray attachmentData = value(key);
         auto ext = key.contains(".") ? "." + key.split(".").last() : "";
 
 #if defined(KEEPASSXC_DIST_SNAP)
@@ -249,6 +259,7 @@ bool EntryAttachments::openAttachment(const QString& key, QString* errorMessage)
         tmpFile.setAutoRemove(false);
         m_openedAttachments.insert(key, tmpFile.fileName());
         m_openedAttachmentsInverse.insert(tmpFile.fileName(), key);
+        m_openedAttachmentVersions.insert(key, attachmentData);
 
         auto watcher = QSharedPointer<FileWatcher>::create();
         watcher->start(tmpFile.fileName(), 5);
@@ -265,7 +276,6 @@ bool EntryAttachments::openAttachment(const QString& key, QString* errorMessage)
             watcher->start(path, 5);
         });
 
-        const auto attachmentData = value(key);
         const bool saveOk = file.open(QIODevice::WriteOnly) && file.setPermissions(QFile::ReadOwner | QFile::WriteOwner)
                             && file.write(attachmentData) == attachmentData.size() && file.flush();
 
@@ -275,6 +285,7 @@ bool EntryAttachments::openAttachment(const QString& key, QString* errorMessage)
             }
             return false;
         }
+        m_openedAttachmentVersions.insert(key, attachmentData);
     }
 
     const bool openOk = QDesktopServices::openUrl(QUrl::fromLocalFile(m_openedAttachments.value(key)));
@@ -287,8 +298,57 @@ bool EntryAttachments::openAttachment(const QString& key, QString* errorMessage)
 
 void EntryAttachments::attachmentFileModified(const QString& path)
 {
-    auto it = m_openedAttachmentsInverse.find(path);
-    if (it != m_openedAttachmentsInverse.end()) {
-        emit valueModifiedExternally(it.value(), path);
+    const auto openedPath = path;
+    const auto it = m_openedAttachmentsInverse.constFind(openedPath);
+    if (it != m_openedAttachmentsInverse.cend()) {
+        const auto key = it.value();
+        auto* target = m_externalEditTarget ? m_externalEditTarget.data() : this;
+        emit target->valueModifiedExternally(this, key, openedPath);
     }
+}
+
+void EntryAttachments::setExternalEditTarget(EntryAttachments* target)
+{
+    if (m_externalEditTarget != target) {
+        m_externalEditTarget = target;
+        m_externalEditVersions.clear();
+    }
+}
+
+void EntryAttachments::clearExternalEditTarget(const EntryAttachments* target)
+{
+    if (m_externalEditTarget.data() == target) {
+        m_externalEditTarget = nullptr;
+        m_externalEditVersions.clear();
+    }
+}
+
+bool EntryAttachments::canApplyExternalChange(const EntryAttachments* target,
+                                               const QString& key,
+                                               const QString& path) const
+{
+    const auto* editTarget = m_externalEditTarget ? m_externalEditTarget.data() : this;
+    if (!target || editTarget != target || path.isEmpty() || m_openedAttachments.value(key) != path || !hasKey(key)
+        || !target->hasKey(key) || value(key) != m_openedAttachmentVersions.value(key)) {
+        return false;
+    }
+    return target == this
+           || (!target->m_openedAttachments.contains(key)
+               && target->value(key) == m_externalEditVersions.value(key, value(key)));
+}
+
+void EntryAttachments::applyExternalChange(EntryAttachments* target,
+                                            const QString& key,
+                                            const QString& path,
+                                            const QByteArray& data)
+{
+    if (!canApplyExternalChange(target, key, path)) {
+        return;
+    }
+    if (target != this) {
+        m_externalEditVersions.insert(key, data);
+    } else {
+        m_openedAttachmentVersions.insert(key, data);
+    }
+    target->set(key, data);
 }

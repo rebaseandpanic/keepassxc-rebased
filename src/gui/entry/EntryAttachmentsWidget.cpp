@@ -24,6 +24,7 @@
 
 #include <array>
 #include <limits>
+#include <optional>
 
 #include <QBuffer>
 #include <QClipboard>
@@ -39,6 +40,7 @@
 #include <QMenu>
 #include <QMimeData>
 #include <QRegularExpression>
+#include <QScopeGuard>
 #include <QShortcut>
 #include <QStandardPaths>
 #include <QTemporaryFile>
@@ -116,17 +118,27 @@ namespace
         return {};
     }
 
-    QString readAttachment(QFile& file, QByteArray& data)
+    enum class AttachmentReadResult
+    {
+        Complete,
+        LimitExceeded,
+        Failed
+    };
+
+    AttachmentReadResult readAttachment(QFile& file, QByteArray& data, qint64 limit)
     {
         std::array<char, 16384> buffer;
-        qint64 count = 0;
-        while ((count = file.read(buffer.data(), buffer.size())) > 0) {
-            if (count > MaximumAttachmentSize - data.size()) {
-                return EntryAttachmentsWidget::tr("The file is too large to attach.");
+        while (true) {
+            const auto remaining = limit - data.size();
+            const auto count = file.read(buffer.data(), qMin<qint64>(buffer.size(), remaining + 1));
+            if (count <= 0) {
+                return count == 0 ? AttachmentReadResult::Complete : AttachmentReadResult::Failed;
+            }
+            if (count > remaining) {
+                return AttachmentReadResult::LimitExceeded;
             }
             data.append(buffer.data(), count);
         }
-        return count < 0 ? file.errorString() : QString{};
     }
 
 } // namespace
@@ -196,7 +208,12 @@ EntryAttachmentsWidget::EntryAttachmentsWidget(QWidget* parent)
     updateButtonsVisible();
 }
 
-EntryAttachmentsWidget::~EntryAttachmentsWidget() = default;
+EntryAttachmentsWidget::~EntryAttachmentsWidget()
+{
+    if (m_savedAttachments) {
+        m_savedAttachments->clearExternalEditTarget(m_entryAttachments);
+    }
+}
 
 const EntryAttachments* EntryAttachmentsWidget::attachments() const
 {
@@ -213,7 +230,7 @@ bool EntryAttachmentsWidget::isButtonsVisible() const
     return m_buttonsVisible;
 }
 
-void EntryAttachmentsWidget::linkAttachments(EntryAttachments* attachments)
+void EntryAttachmentsWidget::linkAttachments(EntryAttachments* attachments, EntryAttachments* savedAttachments)
 {
     unlinkAttachments();
 
@@ -222,10 +239,14 @@ void EntryAttachmentsWidget::linkAttachments(EntryAttachments* attachments)
 
     if (m_entryAttachments) {
         connect(m_entryAttachments,
-                SIGNAL(valueModifiedExternally(QString, QString)),
+                &EntryAttachments::valueModifiedExternally,
                 this,
-                SLOT(attachmentModifiedExternally(QString, QString)));
+                &EntryAttachmentsWidget::attachmentModifiedExternally);
         connect(m_entryAttachments, SIGNAL(modified()), this, SIGNAL(widgetUpdated()));
+        m_savedAttachments = savedAttachments;
+        if (m_savedAttachments) {
+            m_savedAttachments->setExternalEditTarget(m_entryAttachments);
+        }
     }
 }
 
@@ -233,6 +254,10 @@ void EntryAttachmentsWidget::unlinkAttachments()
 {
     // Opening another entry can reuse the same attachment working copy.
     ++m_attachmentContext;
+    if (m_savedAttachments) {
+        m_savedAttachments->clearExternalEditTarget(m_entryAttachments);
+        m_savedAttachments = nullptr;
+    }
     if (m_entryAttachments) {
         m_entryAttachments->disconnect(this);
         m_entryAttachments = nullptr;
@@ -380,28 +405,42 @@ void EntryAttachmentsWidget::previewSelectedAttachment()
     // Set selection to the first
     m_ui->attachmentsView->setCurrentIndex(index);
 
-    auto name = m_attachmentsModel->keyByIndex(index);
-    auto data = m_entryAttachments->value(name);
+    const auto name = m_attachmentsModel->keyByIndex(index);
+    const auto context = m_attachmentContext;
+    const QPointer<EntryAttachmentsWidget> widget(this);
+    const QPointer<EntryAttachments> attachments(m_entryAttachments);
 
     PreviewEntryAttachmentsDialog previewDialog(this);
-    previewDialog.setAttachment({name, data});
+    previewDialog.setAttachment({name, attachments->value(name)});
 
-    connect(&previewDialog, SIGNAL(openAttachment(QString)), SLOT(openSelectedAttachments()));
+    connect(&previewDialog,
+            &PreviewEntryAttachmentsDialog::openAttachment,
+            this,
+            [this, context](const QString& key) {
+                if (context == m_attachmentContext && m_entryAttachments && m_entryAttachments->hasKey(key)) {
+                    QString error;
+                    if (!openAttachment(key, error)) {
+                        emit errorOccurred(tr("Unable to open attachment:\n%1").arg(error));
+                    }
+                }
+            });
     connect(&previewDialog, SIGNAL(saveAttachment(QString)), SLOT(saveSelectedAttachments()));
     // Refresh the preview if the attachment changes
-    connect(m_entryAttachments,
+    connect(attachments,
             &EntryAttachments::keyModified,
             &previewDialog,
-            [&previewDialog, &name, this](const QString& key) {
-                if (key == name) {
-                    previewDialog.setAttachment({name, m_entryAttachments->value(name)});
+            [this, &previewDialog, &name, attachments, context](const QString& key) {
+                if (key == name && context == m_attachmentContext && attachments && attachments->hasKey(key)) {
+                    previewDialog.setAttachment({name, attachments->value(key)});
                 }
             });
 
     previewDialog.exec();
 
     // Set focus back to the widget to allow keyboard navigation
-    setFocus();
+    if (widget && context == m_attachmentContext) {
+        setFocus();
+    }
 }
 
 void EntryAttachmentsWidget::editSelectedAttachment()
@@ -542,36 +581,42 @@ void EntryAttachmentsWidget::saveSelectedAttachments()
     }
 }
 
-void EntryAttachmentsWidget::openAttachment(const QModelIndex& index)
+bool EntryAttachmentsWidget::openAttachment(const QString& key, QString& errorMessage)
 {
-    Q_ASSERT(index.isValid());
-    if (!index.isValid()) {
-        return;
+    if (m_savedAttachments && m_savedAttachments->hasKey(key) && m_savedAttachments->value(key) == m_entryAttachments->value(key)) {
+        return m_savedAttachments->openAttachment(key, &errorMessage);
     }
-
-    QString errorMessage;
-    if (!m_entryAttachments->openAttachment(m_attachmentsModel->keyByIndex(index), &errorMessage)) {
-        errorOccurred(tr("Unable to open attachment:\n%1").arg(errorMessage));
-    }
+    return m_entryAttachments->openAttachment(key, &errorMessage);
 }
 
 void EntryAttachmentsWidget::openSelectedAttachments()
 {
     const QModelIndexList indexes = m_ui->attachmentsView->selectionModel()->selectedRows(0);
-    if (indexes.isEmpty()) {
+    if (indexes.isEmpty() || !m_entryAttachments) {
         return;
     }
 
+    const auto context = m_attachmentContext;
+    const QPointer<EntryAttachmentsWidget> widget(this);
+    QStringList names;
+    for (const auto& index : indexes) {
+        names.append(m_attachmentsModel->keyByIndex(index));
+    }
     QStringList errors;
-    for (const QModelIndex& index : indexes) {
+    for (const auto& name : names) {
+        if (!widget || context != m_attachmentContext || !m_entryAttachments) {
+            return;
+        }
+        if (!m_entryAttachments->hasKey(name)) {
+            continue;
+        }
         QString errorMessage;
-        if (!m_entryAttachments->openAttachment(m_attachmentsModel->keyByIndex(index), &errorMessage)) {
-            const QString filename = m_attachmentsModel->keyByIndex(index);
-            errors.append(QString("%1 - %2").arg(filename, errorMessage));
+        if (!openAttachment(name, errorMessage)) {
+            errors.append(QString("%1 - %2").arg(name, errorMessage));
         }
     }
 
-    if (!errors.isEmpty()) {
+    if (widget && context == m_attachmentContext && !errors.isEmpty()) {
         errorOccurred(tr("Unable to open attachments:\n%1").arg(errors.join('\n')));
     }
 }
@@ -632,44 +677,15 @@ bool EntryAttachmentsWidget::insertAttachmentFiles(const QStringList& filenames,
             return imported;
         }
 
-        const QFileInfo fileInfo(path);
-        const auto name = fileInfo.fileName();
-        const auto size = fileInfo.size();
-        if (!fileInfo.isFile()) {
-            errors.append(tr("%1 - Not an available file.").arg(name.toHtmlEscaped()));
-            continue;
-        }
-        if (size > MaximumAttachmentSize) {
-            errors.append(tr("%1 - The file is too large to attach.").arg(name.toHtmlEscaped()));
-            continue;
-        }
-
-        if (confirm && size > LargeAttachmentSize) {
-            if (!confirmLargeAttachment(name, size) || !widget || !canEditAttachments(context)) {
-                continue;
+        const auto name = QFileInfo(path).fileName();
+        const auto currentValue = [this, &name]() -> std::optional<QByteArray> {
+            if (m_entryAttachments->hasKey(name)) {
+                return m_entryAttachments->value(name);
             }
-            if (!QFileInfo(path).isFile()) {
-                errors.append(tr("%1 - Not an available file.").arg(name.toHtmlEscaped()));
-                continue;
-            }
-        }
-
-        QFile file(path);
-        QByteArray data;
-        QString error = file.open(QIODevice::ReadOnly) ? readAttachment(file, data) : file.errorString();
-        if (!error.isEmpty()) {
-            errors.append(QStringLiteral("%1 - %2").arg(name.toHtmlEscaped(), error.toHtmlEscaped()));
-            continue;
-        }
-
-        if (confirm && size <= LargeAttachmentSize && !confirmLargeAttachment(name, data.size())) {
-            continue;
-        }
-        if (!widget || !canEditAttachments(context)) {
-            return imported;
-        }
-
-        if (confirm && m_entryAttachments->hasKey(name)) {
+            return std::nullopt;
+        };
+        const auto originalValue = currentValue();
+        if (confirm && originalValue) {
             const auto result = MessageBox::question(this,
                                                tr("Confirm Overwrite Attachment"),
                                                tr("Attachment \"%1\" already exists. \n"
@@ -683,6 +699,66 @@ bool EntryAttachmentsWidget::insertAttachmentFiles(const QStringList& filenames,
         }
         if (!widget || !canEditAttachments(context)) {
             return imported;
+        }
+        if (confirm && currentValue() != originalValue) {
+            errors.append(tr("%1 - The existing attachment changed during import.").arg(name.toHtmlEscaped()));
+            continue;
+        }
+
+        QFile file(path);
+        QByteArray data;
+        QString error;
+        bool declined = false;
+        if (!QFileInfo(path).isFile()) {
+            error = tr("Not an available file.");
+        } else if (!file.open(QIODevice::ReadOnly)) {
+            error = file.errorString();
+        } else {
+            qint64 approvedSize = confirm ? LargeAttachmentSize : MaximumAttachmentSize;
+            qint64 minimumSize = 0;
+            while (true) {
+                const auto size = qMax(file.size(), minimumSize);
+                if (size > MaximumAttachmentSize) {
+                    error = tr("The file is too large to attach.");
+                    break;
+                }
+                if (size > approvedSize) {
+                    declined = !confirmLargeAttachment(name, size);
+                    if (!widget || !canEditAttachments(context)) {
+                        return imported;
+                    }
+                    if (declined) {
+                        break;
+                    }
+                    if (currentValue() != originalValue) {
+                        error = tr("The existing attachment changed during import.");
+                        break;
+                    }
+                    approvedSize = size;
+                    // The file can grow while the confirmation dialog is open.
+                    continue;
+                }
+                const auto readResult = readAttachment(file, data, approvedSize);
+                if (readResult == AttachmentReadResult::Complete) {
+                    break;
+                }
+                if (readResult == AttachmentReadResult::Failed) {
+                    error = file.errorString();
+                    break;
+                }
+                minimumSize = file.pos();
+                if (!file.seek(data.size())) {
+                    error = file.errorString();
+                    break;
+                }
+            }
+        }
+        if (declined) {
+            continue;
+        }
+        if (!error.isEmpty()) {
+            errors.append(QStringLiteral("%1 - %2").arg(name.toHtmlEscaped(), error.toHtmlEscaped()));
+            continue;
         }
         m_entryAttachments->set(name, data);
         imported = true;
@@ -745,33 +821,50 @@ bool EntryAttachmentsWidget::eventFilter(QObject* watched, QEvent* e)
     return QWidget::eventFilter(watched, e);
 }
 
-void EntryAttachmentsWidget::attachmentModifiedExternally(const QString& key, const QString& filePath)
+void EntryAttachmentsWidget::attachmentModifiedExternally(EntryAttachments* source,
+                                                          const QString& key,
+                                                          const QString& filePath)
 {
-    if (m_pendingChanges.contains(filePath)) {
+    const QPointer<EntryAttachments> sourceAttachments(source);
+    const QPointer<EntryAttachments> target(m_entryAttachments);
+    if (!sourceAttachments || m_pendingChanges.contains(filePath)
+        || !sourceAttachments->canApplyExternalChange(target, key, filePath)) {
         return;
     }
 
-    m_pendingChanges << filePath;
+    const QPointer<EntryAttachmentsWidget> widget(this);
+    const auto context = m_attachmentContext;
+    const auto originalData = target->value(key);
+    m_pendingChanges.append(filePath);
+    const auto pending = qScopeGuard([widget, filePath] {
+        if (widget) {
+            widget->m_pendingChanges.removeAll(filePath);
+        }
+    });
 
-    auto result = MessageBox::question(
+    const auto result = MessageBox::question(
         this,
         tr("Attachment modified"),
-        tr("The attachment '%1' was modified.\nDo you want to save the changes to your database?").arg(key),
+        tr("The attachment '%1' was modified.\nDo you want to save the changes to your database?").arg(key.toHtmlEscaped()),
         MessageBox::Save | MessageBox::Discard,
         MessageBox::Save);
 
-    if (result == MessageBox::Save) {
-        QFile f(filePath);
-        if (f.open(QFile::ReadOnly)) {
-            m_entryAttachments->set(key, f.readAll());
-            f.close();
-            emit widgetUpdated();
-        } else {
-            MessageBox::critical(this,
-                                 tr("Saving attachment failed"),
-                                 tr("Saving updated attachment failed.\nError: %1").arg(f.errorString()));
-        }
+    if (result != MessageBox::Save || !widget || context != m_attachmentContext || !sourceAttachments
+        || !sourceAttachments->canApplyExternalChange(target, key, filePath) || target->value(key) != originalData) {
+        return;
     }
 
-    m_pendingChanges.removeAll(filePath);
+    QFile file(filePath);
+    QByteArray data;
+    const auto readResult = file.open(QIODevice::ReadOnly) ? readAttachment(file, data, MaximumAttachmentSize)
+                                                          : AttachmentReadResult::Failed;
+    if (readResult == AttachmentReadResult::Complete) {
+        sourceAttachments->applyExternalChange(target, key, filePath, data);
+    } else {
+        const auto error = readResult == AttachmentReadResult::LimitExceeded ? tr("The file is too large to attach.")
+                                                                            : file.errorString();
+        MessageBox::critical(this,
+                             tr("Saving attachment failed"),
+                             tr("Saving updated attachment failed.\nError: %1").arg(error.toHtmlEscaped()));
+    }
 }

@@ -23,6 +23,7 @@
 #include <QBuffer>
 #include <QCheckBox>
 #include <QClipboard>
+#include <QDesktopServices>
 #include <QDialog>
 #include <QFile>
 #include <QImage>
@@ -40,6 +41,7 @@
 #include <QTableView>
 #include <QTableWidget>
 #include <QTemporaryDir>
+#include <QTimer>
 #include <QTest>
 #include <QToolBar>
 
@@ -975,8 +977,10 @@ void TestGui::testPasteAttachmentAfterApply()
     QVERIFY(editor);
     editor->switchToPage(EditEntryWidget::Page::Advanced);
     auto* paste = editor->findChild<QPushButton*>("pasteAttachmentButton");
+    auto* view = editor->findChild<QTableView*>("attachmentsView");
     auto* buttons = editor->findChild<QDialogButtonBox*>("buttonBox");
     QVERIFY(paste);
+    QVERIFY(view);
     QVERIFY(buttons);
 
     auto* clipboard = QApplication::clipboard();
@@ -995,6 +999,7 @@ void TestGui::testPasteAttachmentAfterApply()
     image.fill(Qt::blue);
     clipboard->setImage(image);
     QTest::mouseClick(paste, Qt::LeftButton);
+    QCOMPARE(view->model()->rowCount(), 2);
     QCOMPARE(entry->attachments()->keys(), QStringList{"Clipboard Image.png"});
 
     if (discard) {
@@ -1010,6 +1015,217 @@ void TestGui::testPasteAttachmentAfterApply()
     QCOMPARE(m_dbWidget->currentMode(), DatabaseWidget::Mode::ViewMode);
     const auto first = QImage::fromData(entry->attachments()->value("Clipboard Image.png"), "PNG");
     QCOMPARE(first.pixelColor(0, 0), QColor(Qt::red));
+}
+
+void TestGui::testOpenSavedAttachmentSurvivesEntryEdit()
+{
+    auto* entryView = m_dbWidget->findChild<EntryView*>("entryView");
+    QVERIFY(entryView);
+    auto* entry = entryView->entryFromIndex(entryView->model()->index(0, 0));
+    QVERIFY(entry);
+    const QString filename = QStringLiteral("watched.txt");
+    entry->attachments()->set(filename, "saved data");
+    entryView->setCurrentEntry(entry);
+    triggerAction("actionEntryEdit");
+    auto* editor = m_dbWidget->findChild<EditEntryWidget*>("editEntryWidget");
+    QVERIFY(editor);
+    auto* title = editor->findChild<QLineEdit*>("titleEdit");
+    auto* buttons = editor->findChild<QDialogButtonBox*>("buttonBox");
+    QVERIFY(title);
+    QVERIFY(buttons);
+    title->setText(QStringLiteral("Applied title"));
+    QTest::mouseClick(buttons->button(QDialogButtonBox::Apply), Qt::LeftButton);
+    QCOMPARE(entry->title(), QStringLiteral("Applied title"));
+    QVERIFY(!editor->isModified());
+
+    editor->switchToPage(EditEntryWidget::Page::Advanced);
+    auto* view = editor->findChild<QTableView*>("attachmentsView");
+    auto* open = editor->findChild<QPushButton*>("openAttachmentButton");
+    QVERIFY(view);
+    QVERIFY(open);
+    QCOMPARE(view->model()->rowCount(), 1);
+    view->selectRow(0);
+
+    QDesktopServices::setUrlHandler("file", this, "recordOpenedAttachment");
+    m_openedAttachmentPath.clear();
+    const auto cleanup = qScopeGuard([this] {
+        QDesktopServices::unsetUrlHandler("file");
+        m_openedAttachmentPath.clear();
+        MessageBox::setNextAnswer(MessageBox::NoButton);
+    });
+    QTest::mouseClick(open, Qt::LeftButton);
+    QVERIFY(!m_openedAttachmentPath.isEmpty());
+    QFile external(m_openedAttachmentPath);
+    QVERIFY(external.open(QIODevice::ReadOnly));
+    QCOMPARE(external.readAll(), QByteArray("saved data"));
+    external.close();
+
+    MessageBox::setNextAnswer(MessageBox::Save);
+    QVERIFY(external.open(QIODevice::WriteOnly | QIODevice::Truncate));
+    QCOMPARE(external.write("working data"), 12);
+    external.close();
+    QTRY_VERIFY_WITH_TIMEOUT(editor->isModified(), 10000);
+    QCOMPARE(entry->attachments()->value(filename), QByteArray("saved data"));
+
+    MessageBox::setNextAnswer(MessageBox::Discard);
+    QTest::mouseClick(buttons->button(QDialogButtonBox::Cancel), Qt::LeftButton);
+    QCOMPARE(m_dbWidget->currentMode(), DatabaseWidget::Mode::ViewMode);
+    QCOMPARE(entry->attachments()->value(filename), QByteArray("saved data"));
+    QVERIFY(external.exists());
+
+    MessageBox::setNextAnswer(MessageBox::Save);
+    QVERIFY(external.open(QIODevice::WriteOnly | QIODevice::Truncate));
+    QCOMPARE(external.write("saved after closing the editor"), 30);
+    external.close();
+    QTRY_COMPARE_WITH_TIMEOUT(entry->attachments()->value(filename), QByteArray("saved after closing the editor"), 10000);
+}
+
+void TestGui::recordOpenedAttachment(const QUrl& url)
+{
+    m_openedAttachmentPath = url.toLocalFile();
+}
+
+namespace
+{
+    QAbstractButton* buttonWithRole(QMessageBox* dialog, QMessageBox::ButtonRole role)
+    {
+        if (dialog) {
+            const auto buttons = dialog->buttons();
+            for (auto* button : buttons) {
+                if (dialog->buttonRole(button) == role) {
+                    return button;
+                }
+            }
+            dialog->reject();
+        }
+        return nullptr;
+    }
+}
+
+void TestGui::testPasteOverwritesAfterNestedDialog()
+{
+    QTemporaryDir files;
+    QVERIFY(files.isValid());
+    const QString filename = QStringLiteral("duplicate.bin");
+    QFile file(files.filePath(filename));
+    QVERIFY(file.open(QIODevice::WriteOnly));
+    QCOMPARE(file.write("replacement"), 11);
+    file.close();
+
+    auto* entryView = m_dbWidget->findChild<EntryView*>("entryView");
+    QVERIFY(entryView);
+    auto* entry = entryView->entryFromIndex(entryView->model()->index(0, 0));
+    QVERIFY(entry);
+    entry->attachments()->set(filename, "original");
+    entryView->setCurrentEntry(entry);
+    triggerAction("actionEntryEdit");
+    auto* editor = m_dbWidget->findChild<EditEntryWidget*>("editEntryWidget");
+    QVERIFY(editor);
+    editor->switchToPage(EditEntryWidget::Page::Advanced);
+    auto* paste = editor->findChild<QPushButton*>("pasteAttachmentButton");
+    auto* buttons = editor->findChild<QDialogButtonBox*>("buttonBox");
+    QVERIFY(paste);
+    QVERIFY(buttons);
+
+    auto* clipboard = QApplication::clipboard();
+    const auto cleanup = qScopeGuard([clipboard] { clipboard->clear(); });
+    auto* mime = new QMimeData;
+    mime->setUrls({QUrl::fromLocalFile(file.fileName())});
+    clipboard->setMimeData(mime);
+
+    MessageBox::Button nestedResult = MessageBox::NoButton;
+    bool overwritePressed = false;
+    QTimer outerTimer;
+    outerTimer.setSingleShot(true);
+    connect(&outerTimer, &QTimer::timeout, [&] {
+        QPointer<QMessageBox> outer(qobject_cast<QMessageBox*>(QApplication::activeModalWidget()));
+        auto* overwrite = buttonWithRole(outer, QMessageBox::AcceptRole);
+        if (!overwrite) {
+            return;
+        }
+        QTimer innerTimer;
+        innerTimer.setSingleShot(true);
+        connect(&innerTimer, &QTimer::timeout, [] {
+            auto* inner = qobject_cast<QMessageBox*>(QApplication::activeModalWidget());
+            if (auto* yes = buttonWithRole(inner, QMessageBox::YesRole)) {
+                yes->click();
+            }
+        });
+        innerTimer.start(0);
+        nestedResult = MessageBox::question(
+            outer, "Nested question", "Accept the nested question?", MessageBox::Yes | MessageBox::No, MessageBox::No);
+        if (outer) {
+            overwritePressed = true;
+            overwrite->click();
+        }
+    });
+    outerTimer.start(0);
+    QTest::mouseClick(paste, Qt::LeftButton);
+    QVERIFY(overwritePressed);
+    QCOMPARE(nestedResult, MessageBox::Yes);
+    QTest::mouseClick(buttons->button(QDialogButtonBox::Ok), Qt::LeftButton);
+    QCOMPARE(entry->attachments()->value(filename), QByteArray("replacement"));
+}
+
+void TestGui::testPasteConfirmsIncreasedFileSize()
+{
+    QTemporaryDir files;
+    QVERIFY(files.isValid());
+    QFile file(files.filePath("growing.bin"));
+    QVERIFY(file.open(QIODevice::WriteOnly));
+    QVERIFY(file.resize(6 * 1024 * 1024));
+    file.close();
+
+    auto* entryView = m_dbWidget->findChild<EntryView*>("entryView");
+    QVERIFY(entryView);
+    auto* entry = entryView->entryFromIndex(entryView->model()->index(0, 0));
+    QVERIFY(entry);
+    entryView->setCurrentEntry(entry);
+    triggerAction("actionEntryEdit");
+    auto* editor = m_dbWidget->findChild<EditEntryWidget*>("editEntryWidget");
+    QVERIFY(editor);
+    editor->switchToPage(EditEntryWidget::Page::Advanced);
+    auto* paste = editor->findChild<QPushButton*>("pasteAttachmentButton");
+    auto* view = editor->findChild<QTableView*>("attachmentsView");
+    QVERIFY(paste);
+    QVERIFY(view);
+
+    auto* clipboard = QApplication::clipboard();
+    const auto cleanup = qScopeGuard([clipboard] { clipboard->clear(); });
+    auto* mime = new QMimeData;
+    mime->setUrls({QUrl::fromLocalFile(file.fileName())});
+    clipboard->setMimeData(mime);
+
+    bool grew = false;
+    bool declined = false;
+    QTimer initialPrompt;
+    QTimer newPrompt;
+    initialPrompt.setSingleShot(true);
+    newPrompt.setSingleShot(true);
+    connect(&newPrompt, &QTimer::timeout, [&] {
+        auto* dialog = qobject_cast<QMessageBox*>(QApplication::activeModalWidget());
+        if (auto* no = buttonWithRole(dialog, QMessageBox::NoRole)) {
+            declined = true;
+            no->click();
+        }
+    });
+    connect(&initialPrompt, &QTimer::timeout, [&] {
+        auto* dialog = qobject_cast<QMessageBox*>(QApplication::activeModalWidget());
+        if (auto* yes = buttonWithRole(dialog, QMessageBox::YesRole)) {
+            if (file.open(QIODevice::ReadWrite)) {
+                grew = file.resize(8 * 1024 * 1024);
+                file.close();
+            }
+            newPrompt.start(0);
+            yes->click();
+        }
+    });
+    initialPrompt.start(0);
+    QTest::mouseClick(paste, Qt::LeftButton);
+    QVERIFY(grew);
+    QVERIFY(declined);
+    QCOMPARE(view->model()->rowCount(), 0);
+    QVERIFY(!editor->isModified());
 }
 
 void TestGui::testPasswordWhitespace_data()

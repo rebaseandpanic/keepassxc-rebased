@@ -118,7 +118,6 @@ public:
 private:
     static QWindow* m_overrideParent;
     static Button m_nextAnswer;
-    static QHash<QAbstractButton*, Button> m_addedButtonLookup;
     static QMap<Button, std::pair<QString, QMessageBox::ButtonRole>> m_buttonDefs;
 
     static Button messageBox(QWidget* parent,

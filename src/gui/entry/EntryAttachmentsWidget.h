@@ -45,7 +45,7 @@ public:
     bool isButtonsVisible() const;
 
 public slots:
-    void linkAttachments(EntryAttachments* attachments);
+    void linkAttachments(EntryAttachments* attachments, EntryAttachments* savedAttachments = nullptr);
     void unlinkAttachments();
     void setReadOnly(bool readOnly);
     void setButtonsVisible(bool isButtonsVisible);
@@ -64,11 +64,10 @@ private slots:
     void previewSelectedAttachment();
     void removeSelectedAttachments();
     void saveSelectedAttachments();
-    void openAttachment(const QModelIndex& index);
     void openSelectedAttachments();
     void updateButtonsVisible();
     void updateButtonsEnabled();
-    void attachmentModifiedExternally(const QString& key, const QString& filePath);
+    void attachmentModifiedExternally(EntryAttachments* source, const QString& key, const QString& filePath);
 
 private:
     void updateLinesVisibility();
@@ -76,11 +75,13 @@ private:
     bool insertAttachmentFiles(const QStringList& filenames, bool confirm);
     bool confirmLargeAttachment(const QString& name, qint64 size);
     bool canEditAttachments(quint64 context) const;
+    bool openAttachment(const QString& key, QString& errorMessage);
 
     bool eventFilter(QObject* watched, QEvent* event) override;
 
     QScopedPointer<Ui::EntryAttachmentsWidget> m_ui;
     QPointer<EntryAttachments> m_entryAttachments;
+    QPointer<EntryAttachments> m_savedAttachments;
     QPointer<EntryAttachmentsModel> m_attachmentsModel;
     QShortcut* m_pasteShortcut = nullptr;
     quint64 m_attachmentContext = 0;

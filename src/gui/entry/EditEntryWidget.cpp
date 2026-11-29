@@ -999,6 +999,10 @@ void EditEntryWidget::loadEntry(Entry* entry,
                                 const QString& parentName,
                                 QSharedPointer<Database> database)
 {
+    if (m_entry.data() != entry) {
+        m_advancedUi->attachmentsWidget->unlinkAttachments();
+        m_attachments->clear();
+    }
     m_entry = entry;
     m_db = std::move(database);
     m_create = create;
@@ -1116,7 +1120,8 @@ void EditEntryWidget::setForms(Entry* entry, bool restore)
 
     m_mainUi->notesEdit->setPlainText(entry->notes());
 
-    m_advancedUi->attachmentsWidget->linkAttachments(m_attachments.data());
+    auto* savedAttachments = !m_history && !m_create && m_entry ? m_entry->attachments() : nullptr;
+    m_advancedUi->attachmentsWidget->linkAttachments(m_attachments.data(), savedAttachments);
     m_entryAttributes->copyCustomKeysFrom(entry->attributes());
 
     if (m_attributesModel->rowCount() != 0) {

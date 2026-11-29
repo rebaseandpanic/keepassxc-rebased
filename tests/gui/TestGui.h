@@ -23,6 +23,8 @@
 #include "gui/MainWindow.h"
 #include "util/TemporaryFile.h"
 
+#include <QUrl>
+
 class Database;
 class DatabaseTabWidget;
 class DatabaseWidget;
@@ -51,6 +53,9 @@ private slots:
     void testPasteAttachmentImages();
     void testPasteAttachmentAfterApply_data();
     void testPasteAttachmentAfterApply();
+    void testOpenSavedAttachmentSurvivesEntryEdit();
+    void testPasteOverwritesAfterNestedDialog();
+    void testPasteConfirmsIncreasedFileSize();
     void testPasswordWhitespace_data();
     void testPasswordWhitespace();
     void testRebasedSettings();
@@ -82,6 +87,7 @@ private slots:
     void testDeleteEntryDuringModalDialog();
 
 private:
+    Q_INVOKABLE void recordOpenedAttachment(const QUrl& url);
     void addCannedEntries();
     void checkDatabase(const QString& filePath, const QString& expectedDbName);
     void checkDatabase(const QString& filePath = {});
@@ -108,6 +114,7 @@ private:
     TemporaryFile m_dbFile;
     QString m_dbFileName;
     QString m_dbFilePath;
+    QString m_openedAttachmentPath;
 };
 
 #endif // KEEPASSX_TESTGUI_H
