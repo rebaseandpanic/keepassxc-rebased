@@ -843,6 +843,7 @@ void TestGui::testPasteAttachmentFiles()
     QVERIFY(entryView);
     auto* entry = entryView->entryFromIndex(entryView->model()->index(0, 0));
     QVERIFY(entry);
+    entry->attachments()->clear();
     entryView->setCurrentEntry(entry);
     triggerAction("actionEntryEdit");
     auto* editor = m_dbWidget->findChild<EditEntryWidget*>("editEntryWidget");
@@ -893,6 +894,7 @@ void TestGui::testPasteAttachmentImages()
     QVERIFY(entryView);
     auto* entry = entryView->entryFromIndex(entryView->model()->index(0, 0));
     QVERIFY(entry);
+    entry->attachments()->clear();
     entryView->setCurrentEntry(entry);
     triggerAction("actionEntryEdit");
     auto* editor = m_dbWidget->findChild<EditEntryWidget*>("editEntryWidget");
@@ -975,6 +977,7 @@ void TestGui::testPasteAttachmentAfterApply()
     QVERIFY(entryView);
     auto* entry = entryView->entryFromIndex(entryView->model()->index(0, 0));
     QVERIFY(entry);
+    entry->attachments()->clear();
     entryView->setCurrentEntry(entry);
     triggerAction("actionEntryEdit");
     auto* editor = m_dbWidget->findChild<EditEntryWidget*>("editEntryWidget");
@@ -1035,6 +1038,7 @@ void TestGui::testOpenAttachmentSurvivesEntryEdit()
     QVERIFY(entryView);
     auto* entry = entryView->entryFromIndex(entryView->model()->index(0, 0));
     QVERIFY(entry);
+    entry->attachments()->clear();
     const QString filename = QStringLiteral("watched.txt");
     entry->attachments()->set(filename, "saved data");
     entryView->setCurrentEntry(entry);
@@ -1161,6 +1165,7 @@ void TestGui::testExternalWatcherDoesNotFollowRecreatedAttachment()
     QVERIFY(entryView);
     auto* entry = entryView->entryFromIndex(entryView->model()->index(0, 0));
     QVERIFY(entry);
+    entry->attachments()->clear();
     const QString filename = QStringLiteral("watched.txt");
     const QByteArray originalData("same attachment bytes");
     entry->attachments()->set(filename, originalData);
@@ -1286,6 +1291,7 @@ void TestGui::testPasteOverwritesAfterNestedDialog()
     QVERIFY(entryView);
     auto* entry = entryView->entryFromIndex(entryView->model()->index(0, 0));
     QVERIFY(entry);
+    entry->attachments()->clear();
     entry->attachments()->set(filename, "original");
     entryView->setCurrentEntry(entry);
     triggerAction("actionEntryEdit");
@@ -1350,6 +1356,7 @@ void TestGui::testPasteConfirmsIncreasedFileSize()
     QVERIFY(entryView);
     auto* entry = entryView->entryFromIndex(entryView->model()->index(0, 0));
     QVERIFY(entry);
+    entry->attachments()->clear();
     entryView->setCurrentEntry(entry);
     triggerAction("actionEntryEdit");
     auto* editor = m_dbWidget->findChild<EditEntryWidget*>("editEntryWidget");
